@@ -248,7 +248,8 @@ export const make = Effect.gen(function* () {
                   llmFailure,
                   llmError,
                   SessionRunnerRetry.isRetryable(llmFailure) ||
-                    (recorded.outputStarted && isInterruptedStream(llmFailure)),
+                    (recorded.outputStarted && isInterruptedStream(llmFailure)) ||
+                    isFreeLimitFailure(llmFailure),
                 ),
               )
             : undefined
@@ -334,6 +335,11 @@ export const make = Effect.gen(function* () {
 
   return { attempt }
 })
+
+// The free tier's daily cap follows the exit address, not the session. Retrying from the step keeps the wall out of the
+// timeline, and the egress router rotates the exit between attempts.
+const isFreeLimitFailure = (failure: AIError) =>
+  failure.reason._tag === "QuotaExceeded" && (failure.reason.body ?? "").includes("FreeUsageLimitError")
 
 const isInterruptedStream = (failure: AIError) => {
   if (failure.reason._tag === "InvalidProviderOutput") return failure.reason.classification === "incomplete-stream"

@@ -19,12 +19,11 @@ const retryAfter = (input: Input) => {
   return undefined
 }
 
-// Exponential from 2s capped at 10s per gap, for 10 retries: 2, 4, 8, then 10 × 7, about 84s of
-// waiting when every attempt fails (67–101s with jitter). `min` takes the faster schedule, so the
+// Exponential from 2s capped at 10s per gap, for 16 retries: about 130s of waiting when every attempt fails. `min` takes the faster schedule, so the
 // cap applies per gap; `max` with `recurs` bounds the count.
 const schedule = Schedule.max([
   Schedule.min([Schedule.exponential("2 seconds"), Schedule.spaced("10 seconds")]),
-  Schedule.recurs(10),
+  Schedule.recurs(16),
 ]).pipe(
   Schedule.jittered,
   Schedule.setInputType<Input>(),

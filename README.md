@@ -12,8 +12,16 @@
 
 Privacy-first Windows desktop coding agent built on [OpenCode](https://github.com/anomalyco/opencode) (`v2.4.1`). Zero telemetry, built-in egress routing, session renewal, Markdown rules, and support for free, local, and BYOK models.
 
+<p align="center"><img src="ivy-inf/brand/ivyinf-banner-1280.png" alt="IVY INF" width="100%"></p>
+
 - **Website & Download:** [iii.rocks/app](https://iii.rocks/app/)
 - **Changelog:** [iii.rocks/app/changelog](https://iii.rocks/app/changelog/)
+
+## Credits
+
+- **IV** — original fork by [@itsvoiden](https://github.com/itsvoiden)
+- **IVY INF gateway, provider integration, limit shield** — III
+- **This build and distribution** — [@jenaissant1e](https://github.com/jenaissant1e)
 
 ### IVY INF
 

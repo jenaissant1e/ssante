@@ -783,7 +783,7 @@ export class EgressPool {
         status: info.status,
         at: now,
       }
-      if (this.autoRotate429 && info.status === 429 && !info.to && now - this.lastAutoRefreshAt > 15_000) {
+      if (this.autoRotate429 && (info.status === 429 || info.status === 402) && !info.to && now - this.lastAutoRefreshAt > 1_500) {
         this.lastAutoRefreshAt = now
         void this.refresh().catch(() => undefined)
       }

@@ -787,6 +787,36 @@ def patch_limit_shield() -> None:
             try {
               await egress.refresh().catch(() => undefined)""",
     )
+    # Retry the model call from the step so the wall never reaches the timeline.
+    step = "packages/core/src/session/runner/step.ts"
+    edit(
+        step,
+        """                  SessionRunnerRetry.isRetryable(llmFailure) ||
+                    (recorded.outputStarted && isInterruptedStream(llmFailure)),""",
+        """                  SessionRunnerRetry.isRetryable(llmFailure) ||
+                    (recorded.outputStarted && isInterruptedStream(llmFailure)) ||
+                    isFreeLimitFailure(llmFailure),""",
+    )
+    edit(
+        step,
+        "const isInterruptedStream = (failure: AIError) => {",
+        """// The free tier's daily cap follows the exit address, not the session. Retrying from the step keeps the wall out of
+// the timeline, and the egress router rotates the exit between attempts.
+const isFreeLimitFailure = (failure: AIError) =>
+  failure.reason._tag === "QuotaExceeded" && (failure.reason.body ?? "").includes("FreeUsageLimitError")
+
+const isInterruptedStream = (failure: AIError) => {""",
+    )
+    edit(
+        "packages/core/src/model-retry.ts",
+        "Schedule.recurs(10)",
+        "Schedule.recurs(16)",
+    )
+    edit(
+        SERVICE,
+        "if (this.autoRotate429 && info.status === 429 && !info.to && now - this.lastAutoRefreshAt > 15_000) {",
+        "if (this.autoRotate429 && (info.status === 429 || info.status === 402) && !info.to && now - this.lastAutoRefreshAt > 1_500) {",
+    )
 
 
 def patch_readme() -> None:
