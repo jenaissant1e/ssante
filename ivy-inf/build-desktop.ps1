@@ -14,7 +14,8 @@ param(
   [string]$ProductName = "IVY INF",
   [string]$Channel = "dev",
   [switch]$SkipInstall,
-  [switch]$SkipProgram
+  [switch]$SkipProgram,
+  [switch]$SkipCli
 )
 
 $ErrorActionPreference = "Stop"
@@ -64,6 +65,22 @@ if (-not $SkipInstall) {
   if ($LASTEXITCODE -ne 0) { Fail "bun install failed" }
 }
 
+# The desktop bundles a CLI binary, and the server, egress service and retry loop live in that binary.
+# A published CLI carries none of this fork's changes, so it is built from source once per checkout.
+$cliDist = Join-Path $Repo "packages\cli\dist\cli-windows-x64-baseline"
+if ($SkipCli) {
+  Write-Host "CLI build skipped; the bundled CLI will be downloaded from npm"
+} elseif (Test-Path (Join-Path $cliDist "bin\opencode.exe")) {
+  Write-Host "CLI already built at $cliDist"
+} else {
+  Step "CLI build (patched server + core)"
+  Push-Location (Join-Path $Repo "packages\cli")
+  try {
+    & $Bun run script/build.ts --single --baseline --skip-install
+    if ($LASTEXITCODE -ne 0) { Fail "CLI build failed" }
+  } finally { Pop-Location }
+}
+
 Step "electron-vite build"
 Push-Location (Join-Path $Repo "packages\desktop")
 try {
@@ -71,7 +88,16 @@ try {
   if ($LASTEXITCODE -ne 0) { Fail "desktop build failed" }
 
   Step "electron-builder nsis x64"
-  & $Bun x electron-builder --win --x64 --publish never --config electron-builder.config.ts "-c.productName=$ProductName"
+  $ico = Join-Path $Repo "packages\desktop\resources\icons\icon.ico"
+  $iconArgs = @()
+  if (Test-Path $ico) {
+    $iconArgs = @(
+      "-c.win.icon=$ico",
+      "-c.nsis.installerIcon=$ico",
+      "-c.nsis.installerHeaderIcon=$ico"
+    )
+  }
+  & $Bun x electron-builder --win --x64 --publish never --config electron-builder.config.ts "-c.productName=$ProductName" @iconArgs
   if ($LASTEXITCODE -ne 0) { Fail "electron-builder failed" }
 } finally { Pop-Location }
 
