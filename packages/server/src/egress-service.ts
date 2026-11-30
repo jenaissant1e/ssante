@@ -54,6 +54,7 @@ export function resolveNetworkResources(): string | undefined {
     const localAppData = process.env.LOCALAPPDATA
     if (localAppData) {
       candidates.push(
+        join(localAppData, "Programs", "IVY INF", "resources", "network"),
         join(localAppData, "Programs", "Ivy", "resources", "network"),
         join(localAppData, "Programs", "IV", "resources", "network"),
       )
@@ -327,7 +328,7 @@ async function startTor(bridges: boolean, country: string | null, signal?: Abort
 
 const DEFAULT_IVYINF_CONFIG = {
   rotation_seconds: 5,
-  tunnel_lifetime_seconds: 5,
+  tunnel_lifetime_seconds: 0,
   smart_tunneling: true,
   strategy: "rotate",
   sticky_seconds: 5,

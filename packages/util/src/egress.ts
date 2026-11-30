@@ -91,7 +91,7 @@ const HOP_ADDRESS_HEADERS = [
   "via",
 ]
 
-const FAILOVER_STATUSES = new Set([407, 429, 502, 503, 504])
+const FAILOVER_STATUSES = new Set([402, 407, 429, 502, 503, 504])
 
 function shouldBypass(hostname: string, noProxyEnv?: string): boolean {
   const lower = hostname.toLowerCase()
@@ -367,7 +367,7 @@ export class EgressRouter {
           } as RequestInit)
 
           if (!FAILOVER_STATUSES.has(response.status) || attempt === this.maxAttempts - 1) {
-            if (response.status === 429) {
+            if (response.status === 429 || response.status === 402) {
               const retryAfter = response.headers.get("retry-after")
               const parsed = retryAfter ? Number(retryAfter) : NaN
               const until = Number.isFinite(parsed)
@@ -377,11 +377,11 @@ export class EgressRouter {
                   : Date.now() + 60_000
               stat.quotaUntil = until
               this.stickyByHost.delete(targetUrl.hostname)
-              this.onFailover?.({ from: exit, status: 429 })
+              this.onFailover?.({ from: exit, status: response.status })
             }
             return response
           }
-          if (response.status === 429) {
+          if (response.status === 429 || response.status === 402) {
             const retryAfter = response.headers.get("retry-after")
             const parsed = retryAfter ? Number(retryAfter) : NaN
             stat.quotaUntil = Number.isFinite(parsed)

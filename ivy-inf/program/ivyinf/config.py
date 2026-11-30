@@ -20,7 +20,7 @@ __all__ = [
 DEFAULTS: Dict[str, object] = {
     "listen": "127.0.0.1:8899",
     "rotation_seconds": 5.0,
-    "tunnel_lifetime_seconds": 5.0,
+    "tunnel_lifetime_seconds": 0.0,
     "smart_tunneling": True,
     "strategy": "rotate",
     "sticky_seconds": 5.0,
