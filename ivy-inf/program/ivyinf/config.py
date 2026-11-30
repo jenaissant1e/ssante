@@ -22,8 +22,8 @@ DEFAULTS: Dict[str, object] = {
     "rotation_seconds": 5.0,
     "tunnel_lifetime_seconds": 5.0,
     "smart_tunneling": True,
-    "strategy": "smart",
-    "sticky_seconds": 60.0,
+    "strategy": "rotate",
+    "sticky_seconds": 5.0,
     "rotate_on_status": [429],
     "health_check_seconds": 60.0,
     "dead_cooldown_seconds": 60.0,
@@ -91,7 +91,7 @@ def load_config(path: Optional[str] = None, create: bool = True) -> Dict[str, ob
         write_default_config(config_path)
     cfg: Dict[str, object] = dict(DEFAULTS)
     if os.path.exists(config_path):
-        with open(config_path, "r", encoding="utf-8") as handle:
+        with open(config_path, "r", encoding="utf-8-sig") as handle:
             data = json.load(handle)
         if not isinstance(data, dict):
             raise SystemExit("config root must be a JSON object")
