@@ -1,0 +1,712 @@
+"""IVY INF gateway: local HTTP proxy, smart routing, and the app API.
+
+Applications point their proxy settings at ``127.0.0.1:8899``.  New connections
+select an exit through the router; tunnels live at most ``tunnel_lifetime``
+seconds so a persistent client re-exits at the rotation boundary.
+
+Admin/app routes (origin-form requests to the listener itself):
+    GET  /              dashboard app
+    GET  /status        JSON state (pool, counters, events)
+    POST /connect       enable proxying through the pool
+    POST /disconnect    send traffic direct
+    GET  /rotate        rotate the active exit
+    POST /rotate        same
+    GET  /exits         exit list as JSON
+    POST /exits         add {"url": "..."} and reload the pool
+    DELETE /exits       remove {"url": "..."} and reload
+    POST /reload        re-read the proxies file
+    POST /config        rotation_seconds, strategy, smart_tunneling, enabled
+    GET  /check         probe the active exit now
+    GET  /events?since=0 event log
+    GET  /healthz       liveness
+"""
+
+from __future__ import annotations
+
+import collections
+import json
+import os
+import select
+import socket
+import socketserver
+import threading
+import time
+from typing import Deque, Dict, Iterable, List, Optional, Set, Tuple
+from urllib.parse import parse_qs, urlsplit
+
+from . import upstream
+from .config import ExitStore
+from .pool import ProxyPool
+from .router import TunnelRouter
+
+__all__ = ["GatewayContext", "GatewayServer"]
+
+MAX_HEAD = 65536
+MAX_BODY = 65536
+CHUNK = 65536
+IDLE_TIMEOUT = 120.0
+
+_REASONS = {
+    200: "OK",
+    400: "Bad Request",
+    404: "Not Found",
+    405: "Method Not Allowed",
+    413: "Payload Too Large",
+    500: "Internal Server Error",
+    502: "Bad Gateway",
+}
+
+
+def _recv_head(sock: socket.socket, limit: int = MAX_HEAD) -> Optional[bytes]:
+    buf = bytearray()
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(4096)
+        if not chunk:
+            return None
+        buf.extend(chunk)
+        if len(buf) > limit:
+            raise ValueError("request head too large")
+    return bytes(buf)
+
+
+def _parse_head(head: bytes) -> Tuple[str, str, str, List[str], bytes]:
+    head_part, _, rest = head.partition(b"\r\n\r\n")
+    lines = head_part.decode("latin-1").split("\r\n")
+    pieces = lines[0].split(" ")
+    if len(pieces) != 3:
+        raise ValueError("malformed request line")
+    method, target, version = pieces
+    return method, target, version, lines[1:], rest
+
+
+def _send(
+    sock: socket.socket,
+    status: int,
+    body: str,
+    content_type: str = "text/plain; charset=utf-8",
+) -> None:
+    data = body.encode("utf-8", "replace")
+    head = (
+        f"HTTP/1.1 {status} {_REASONS.get(status, 'Status')}\r\n"
+        f"Content-Type: {content_type}\r\n"
+        f"Content-Length: {len(data)}\r\n"
+        "Cache-Control: no-store\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+    ).encode("ascii")
+    try:
+        sock.sendall(head + data)
+    except OSError:
+        pass
+
+
+def _send_json(sock: socket.socket, status: int, payload: object) -> None:
+    _send(sock, status, json.dumps(payload, indent=2) + "\n", "application/json")
+
+
+def _split_authority(target: str, default_port: int) -> Tuple[str, int]:
+    if target.startswith("["):
+        host, _, rest = target[1:].partition("]")
+        if not host:
+            raise ValueError("empty IPv6 host")
+        port = int(rest.lstrip(":") or default_port)
+        return host, port
+    if target.count(":") == 1:
+        host, port_text = target.split(":", 1)
+        if not host:
+            raise ValueError("empty host")
+        return host, int(port_text)
+    if not target:
+        raise ValueError("empty target")
+    return target, default_port
+
+
+def _origin_form(parts) -> str:
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    return path
+
+
+def _origin_headers(header_lines: Iterable[str]) -> List[str]:
+    out: List[str] = []
+    for line in header_lines:
+        if not line.strip():
+            continue
+        name = line.split(":", 1)[0].strip().lower()
+        if name in ("proxy-connection", "proxy-authorization", "connection"):
+            continue
+        out.append(line)
+    out.append("Connection: close")
+    return out
+
+
+def _compose(method: str, target: str, version: str, header_lines: Iterable[str]) -> bytes:
+    lines = [f"{method} {target} {version}"]
+    lines.extend(header_lines)
+    return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1", "replace")
+
+
+def _relay(a: socket.socket, b: socket.socket, deadline: Optional[float] = None) -> None:
+    sockets = [a, b]
+    try:
+        while True:
+            timeout = IDLE_TIMEOUT
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                timeout = min(timeout, remaining)
+            try:
+                ready, _, _ = select.select(sockets, [], [], timeout)
+            except (OSError, ValueError):
+                break
+            if not ready:
+                break
+            for src in ready:
+                dst = b if src is a else a
+                try:
+                    data = src.recv(CHUNK)
+                except OSError:
+                    return
+                if not data:
+                    return
+                try:
+                    dst.sendall(data)
+                except OSError:
+                    return
+    finally:
+        for sock in sockets:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
+class EventLog:
+    def __init__(self, limit: int = 200) -> None:
+        self._items: Deque[Dict[str, object]] = collections.deque(maxlen=limit)
+        self._lock = threading.Lock()
+        self._next = 1
+
+    def add(self, kind: str, text: str) -> None:
+        with self._lock:
+            self._items.append(
+                {"id": self._next, "at": round(time.time(), 3), "kind": kind, "text": text}
+            )
+            self._next += 1
+
+    def since(self, since: int = 0) -> List[Dict[str, object]]:
+        with self._lock:
+            return [item for item in self._items if int(item["id"]) > since]
+
+
+class GatewayContext:
+    def __init__(
+        self,
+        pool: ProxyPool,
+        store: ExitStore,
+        router: Optional[TunnelRouter] = None,
+        connect_timeout: float = 8.0,
+        head_timeout: float = 15.0,
+        tunnel_lifetime: float = 5.0,
+        direct_fallback: bool = False,
+        enabled: bool = True,
+        smart_tunneling: bool = True,
+        strategy: str = "smart",
+        sticky_seconds: float = 60.0,
+        rotate_on_status: Iterable[int] = (429,),
+        fork_url: str = "https://github.com/justvoiden/IV",
+        version: str = "1.1.0",
+    ) -> None:
+        self.pool = pool
+        self.store = store
+        self.router = router or TunnelRouter(
+            pool, strategy=strategy, sticky_seconds=sticky_seconds, rotate_on_status=rotate_on_status
+        )
+        self.connect_timeout = float(connect_timeout)
+        self.head_timeout = float(head_timeout)
+        self.tunnel_lifetime = float(tunnel_lifetime)
+        self.direct_fallback = bool(direct_fallback)
+        self.enabled = bool(enabled)
+        self.smart_tunneling = bool(smart_tunneling)
+        self.rotate_on_status = {int(value) for value in rotate_on_status}
+        self.fork_url = fork_url
+        self.version = version
+        self.started = time.time()
+        self.stats = {"connections": 0, "proxied": 0, "direct": 0, "errors": 0}
+        self.lock = threading.Lock()
+        self.events = EventLog()
+
+        pool.on_event = self._pool_event
+
+    # -- events ------------------------------------------------------------
+
+    def _pool_event(self, kind: str, **fields: object) -> None:
+        if kind == "rotate":
+            self.events.add("rotate", f"{fields.get('previous')} -> {fields.get('current')}")
+        elif kind == "proxy_fail":
+            self.events.add("error", f"exit down {fields.get('proxy')}: {fields.get('error')}")
+        elif kind == "probe_ok":
+            self.events.add("probe", f"{fields.get('proxy')} exit {fields.get('exit_ip') or 'unknown'}")
+        elif kind == "reload":
+            self.events.add("reload", f"pool reloaded: {fields.get('count')} exits")
+
+    def count(self, key: str) -> None:
+        with self.lock:
+            self.stats[key] = self.stats.get(key, 0) + 1
+
+    # -- routing -----------------------------------------------------------
+
+    def pick(self, host: str, tried: Set[str]) -> Optional[upstream.Proxy]:
+        if not self.enabled:
+            return None
+        return self.router.pick(host, tried)
+
+    def note_failure(self, proxy: upstream.Proxy, error: Optional[str]) -> None:
+        self.router.note_failure(proxy, error)
+
+    def note_success(self, proxy: upstream.Proxy) -> None:
+        self.router.note_success(proxy)
+
+    def note_status(self, proxy: upstream.Proxy, status: int) -> None:
+        if status in self.rotate_on_status:
+            self.router.rotate(f"http {status}")
+            self.events.add("rotate", f"auto-rotate after HTTP {status}")
+
+    # -- app state ---------------------------------------------------------
+
+    def status_payload(self) -> Dict[str, object]:
+        snapshot = self.pool.snapshot()
+        current_key = snapshot.get("current_key")
+        active = None
+        for row in snapshot["exits"]:  # type: ignore[index]
+            if row.get("active"):
+                active = row
+                break
+        with self.lock:
+            stats = dict(self.stats)
+        return {
+            "app": "IVY INF",
+            "version": self.version,
+            "ok": True,
+            "enabled": self.enabled,
+            "uptime_seconds": round(time.time() - self.started, 3),
+            "proxy_endpoint": self.proxy_endpoint or "",
+            "fork_url": self.fork_url,
+            "smart_tunneling": self.smart_tunneling,
+            "strategy": self.router.strategy,
+            "sticky_seconds": self.router.sticky_seconds,
+            "rotate_on_status": sorted(self.rotate_on_status),
+            "tunnel_lifetime_seconds": self.tunnel_lifetime,
+            "direct_fallback": self.direct_fallback,
+            "active_exit_ip": active.get("exit_ip") if active else None,
+            "active_latency_ms": active.get("latency_ms") if active else None,
+            "current": snapshot.get("current"),
+            "current_key": current_key,
+            "rotation_seconds": snapshot.get("rotation_seconds"),
+            "rotation_count": snapshot.get("rotation_count"),
+            "exits": snapshot.get("exits"),
+            "stats": stats,
+            "exits_file": self.store.file_path,
+            "events": self.events.since(0),
+        }
+
+    proxy_endpoint: str = ""
+
+    def watcher(self) -> None:
+        """Reload the exit file when it changes on disk."""
+        last = self.store.mtime()
+        while not self._stop.is_set():
+            self._stop.wait(2.0)
+            current = self.store.mtime()
+            if current and current != last:
+                last = current
+                try:
+                    self.pool.replace(self.store.load())
+                    self.events.add("reload", "proxies.txt changed on disk")
+                except Exception as exc:  # pragma: no cover - defensive
+                    self.events.add("error", f"reload failed: {exc}")
+
+    _stop = threading.Event()
+
+    def start_watcher(self) -> None:
+        thread = threading.Thread(target=self.watcher, name="exit-watch", daemon=True)
+        thread.start()
+
+
+class _Handler(socketserver.BaseRequestHandler):
+    def handle(self) -> None:
+        ctx: GatewayContext = self.server.ctx  # type: ignore[attr-defined]
+        client = self.request
+        ctx.count("connections")
+        try:
+            client.settimeout(ctx.head_timeout)
+            head = _recv_head(client)
+        except (OSError, ValueError):
+            return
+        if not head:
+            return
+        try:
+            method, target, version, header_lines, remainder = _parse_head(head)
+        except ValueError:
+            _send(client, 400, "malformed request\n")
+            return
+
+        if target.startswith("/") and not target.startswith("//"):
+            self._app(client, method.upper(), target, header_lines, remainder)
+            return
+        if method.upper() == "CONNECT":
+            try:
+                host, port = _split_authority(target, 443)
+            except ValueError:
+                _send(client, 400, "bad CONNECT target\n")
+                return
+            self._tunnel(client, host, port, remainder)
+            return
+        if target.lower().startswith(("http://", "https://")):
+            self._forward(client, method, target, version, header_lines, remainder)
+            return
+        _send(client, 400, "absolute-form URL or CONNECT required\n")
+
+    # -- app routes --------------------------------------------------------
+
+    def _app(
+        self,
+        client: socket.socket,
+        method: str,
+        target: str,
+        header_lines: List[str],
+        remainder: bytes = b"",
+    ) -> None:
+        ctx: GatewayContext = self.server.ctx  # type: ignore[attr-defined]
+        parts = urlsplit(target)
+        path = parts.path
+        query = parse_qs(parts.query)
+        body = b""
+        if method in ("POST", "PATCH", "DELETE"):
+            try:
+                body = self._body(client, header_lines, remainder)
+            except ValueError as exc:
+                _send_json(client, 400, {"error": str(exc)})
+                return
+
+        if method == "GET" and path in ("/", "/app"):
+            from .ui import HTML
+
+            _send(client, 200, HTML, "text/html; charset=utf-8")
+            return
+        if method == "GET" and path == "/healthz":
+            _send_json(client, 200, {"ok": True})
+            return
+        if method == "GET" and path == "/status":
+            _send_json(client, 200, ctx.status_payload())
+            return
+        if method == "GET" and path == "/events":
+            since = 0
+            try:
+                since = int((query.get("since") or ["0"])[0])
+            except ValueError:
+                pass
+            _send_json(client, 200, {"events": ctx.events.since(since)})
+            return
+        if method == "GET" and path == "/exits":
+            _send_json(client, 200, ctx.pool.snapshot())
+            return
+        if path == "/exits" and method == "POST":
+            payload = self._json(body)
+            url = str(payload.get("url", "")).strip()
+            if not url:
+                _send_json(client, 400, {"error": "url required"})
+                return
+            try:
+                proxy = ctx.store.add(url)
+                ctx.pool.replace(ctx.store.load())
+                ctx.events.add("exits", f"added {proxy.masked_url}")
+            except ValueError as exc:
+                _send_json(client, 400, {"error": str(exc)})
+                return
+            _send_json(client, 200, ctx.pool.snapshot())
+            return
+        if path == "/exits" and method == "DELETE":
+            payload = self._json(body)
+            url = str(payload.get("url", "")).strip()
+            if not url:
+                _send_json(client, 400, {"error": "url required"})
+                return
+            removed = ctx.store.remove(url)
+            ctx.pool.replace(ctx.store.load())
+            ctx.events.add("exits", f"removed {url}" if removed else f"not found {url}")
+            _send_json(client, 200, ctx.pool.snapshot())
+            return
+        if path == "/reload" and method == "POST":
+            ctx.pool.replace(ctx.store.load())
+            _send_json(client, 200, ctx.pool.snapshot())
+            return
+        if path == "/rotate" and method in ("GET", "POST"):
+            proxy = ctx.enabled and ctx.router.rotate("api") or None
+            name = proxy.masked_url if proxy else "none"
+            _send(client, 200, f"rotated: {name}\n")
+            return
+        if path == "/connect" and method == "POST":
+            ctx.enabled = True
+            ctx.events.add("app", "connected")
+            _send_json(client, 200, ctx.status_payload())
+            return
+        if path == "/disconnect" and method == "POST":
+            ctx.enabled = False
+            ctx.events.add("app", "disconnected (direct)")
+            _send_json(client, 200, ctx.status_payload())
+            return
+        if path == "/config" and method == "POST":
+            payload = self._json(body)
+            if "rotation_seconds" in payload:
+                try:
+                    value = max(1.0, min(3600.0, float(payload["rotation_seconds"])))
+                    ctx.pool.interval = value
+                except (TypeError, ValueError):
+                    _send_json(client, 400, {"error": "rotation_seconds must be a number"})
+                    return
+            if "strategy" in payload:
+                strategy = str(payload["strategy"])
+                if strategy not in ("smart", "rotate", "sticky"):
+                    _send_json(client, 400, {"error": "strategy must be smart, rotate, or sticky"})
+                    return
+                ctx.router.strategy = strategy
+            if "sticky_seconds" in payload:
+                try:
+                    ctx.router.sticky_seconds = max(0.0, float(payload["sticky_seconds"]))
+                except (TypeError, ValueError):
+                    _send_json(client, 400, {"error": "sticky_seconds must be a number"})
+                    return
+            if "enabled" in payload:
+                ctx.enabled = bool(payload["enabled"])
+            if "smart_tunneling" in payload:
+                ctx.smart_tunneling = bool(payload["smart_tunneling"])
+                if not ctx.smart_tunneling:
+                    ctx.router.strategy = "rotate"
+                elif ctx.router.strategy == "rotate":
+                    ctx.router.strategy = "smart"
+            ctx.events.add("config", "settings updated")
+            _send_json(client, 200, ctx.status_payload())
+            return
+        if path == "/check" and method == "GET":
+            all_exits = (query.get("all") or ["0"])[0] in ("1", "true")
+            if all_exits:
+                exits = ctx.pool.probe_all(force=True)
+            else:
+                exit_row = ctx.pool.probe_active()
+                exits = [exit_row] if exit_row else []
+            _send_json(client, 200, {"exits": exits})
+            return
+        _send(client, 404, "not found\n")
+
+    def _body(self, client: socket.socket, header_lines: List[str], remainder: bytes = b"") -> bytes:
+        length = 0
+        for line in header_lines:
+            name, _, value = line.partition(":")
+            if name.strip().lower() == "content-length":
+                try:
+                    length = int(value.strip())
+                except ValueError:
+                    length = 0
+        if length <= 0:
+            return b""
+        if length > MAX_BODY:
+            raise ValueError("body too large")
+        buf = bytearray(remainder[:length])
+        client.settimeout(5.0)
+        while len(buf) < length:
+            chunk = client.recv(length - len(buf))
+            if not chunk:
+                break
+            buf.extend(chunk)
+        return bytes(buf)
+
+    @staticmethod
+    def _json(body: bytes) -> Dict[str, object]:
+        if not body:
+            return {}
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    # -- proxy paths -------------------------------------------------------
+
+    def _tunnel(self, client: socket.socket, host: str, port: int, initial: bytes = b"") -> None:
+        ctx: GatewayContext = self.server.ctx  # type: ignore[attr-defined]
+        upstream_sock: Optional[socket.socket] = None
+        tried: Set[str] = set()
+        proxy: Optional[upstream.Proxy] = None
+        if ctx.enabled:
+            while True:
+                candidate = ctx.pick(host, tried)
+                if candidate is None:
+                    break
+                try:
+                    upstream_sock = upstream.tunnel(candidate, host, port, ctx.connect_timeout)
+                    ctx.note_success(candidate)
+                    proxy = candidate
+                    break
+                except upstream.UpstreamError as exc:
+                    ctx.note_failure(candidate, str(exc))
+                    ctx.count("errors")
+                    tried.add(candidate.key)
+
+        if upstream_sock is None and (ctx.direct_fallback or not ctx.enabled):
+            try:
+                upstream_sock = socket.create_connection((host, port), timeout=ctx.connect_timeout)
+                ctx.count("direct")
+            except OSError as exc:
+                _send(client, 502, f"direct connect failed: {exc}\n")
+                return
+
+        if upstream_sock is None:
+            _send(client, 502, "no upstream exit available\n")
+            return
+
+        try:
+            client.sendall(b"HTTP/1.1 200 Connection Established\r\nProxy-Agent: ivyinf\r\n\r\n")
+            if initial:
+                upstream_sock.sendall(initial)
+        except OSError:
+            upstream_sock.close()
+            return
+        if proxy is not None:
+            ctx.count("proxied")
+        lifetime = ctx.tunnel_lifetime
+        deadline = time.monotonic() + lifetime if lifetime > 0 else None
+        _relay(client, upstream_sock, deadline)
+
+    def _forward(
+        self,
+        client: socket.socket,
+        method: str,
+        target: str,
+        version: str,
+        header_lines: List[str],
+        remainder: bytes = b"",
+    ) -> None:
+        ctx: GatewayContext = self.server.ctx  # type: ignore[attr-defined]
+        parts = urlsplit(target)
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https") or not parts.hostname:
+            _send(client, 400, "bad absolute URL\n")
+            return
+        host = parts.hostname
+        port = parts.port or (443 if scheme == "https" else 80)
+
+        upstream_sock: Optional[socket.socket] = None
+        proxy: Optional[upstream.Proxy] = None
+        tried: Set[str] = set()
+        if ctx.enabled:
+            while True:
+                candidate = ctx.pick(host, tried)
+                if candidate is None:
+                    break
+                try:
+                    if candidate.scheme in ("http", "https"):
+                        upstream_sock = upstream.connect_proxy(candidate, ctx.connect_timeout)
+                    else:
+                        upstream_sock = upstream.tunnel(candidate, host, port, ctx.connect_timeout)
+                    ctx.note_success(candidate)
+                    proxy = candidate
+                    break
+                except upstream.UpstreamError as exc:
+                    ctx.note_failure(candidate, str(exc))
+                    ctx.count("errors")
+                    tried.add(candidate.key)
+
+        if proxy is not None:
+            ctx.count("proxied")
+            if proxy.scheme in ("http", "https"):
+                request = _compose(method, target, version, header_lines)
+            else:
+                request = _compose(
+                    method, _origin_form(parts), version, _origin_headers(header_lines)
+                )
+        elif ctx.direct_fallback or not ctx.enabled:
+            try:
+                upstream_sock = socket.create_connection((host, port), timeout=ctx.connect_timeout)
+                ctx.count("direct")
+            except OSError as exc:
+                _send(client, 502, f"direct connect failed: {exc}\n")
+                return
+            request = _compose(
+                method, _origin_form(parts), version, _origin_headers(header_lines)
+            )
+        else:
+            _send(client, 502, "no upstream exit available\n")
+            return
+
+        try:
+            upstream_sock.sendall(request)
+            if remainder:
+                upstream_sock.sendall(remainder)
+        except OSError as exc:
+            upstream_sock.close()
+            if proxy is not None:
+                ctx.note_failure(proxy, str(exc))
+            ctx.count("errors")
+            _send(client, 502, "upstream write failed\n")
+            return
+
+        if proxy is not None:
+            self._relay_http(client, upstream_sock, proxy)
+        else:
+            lifetime = ctx.tunnel_lifetime
+            deadline = time.monotonic() + lifetime if lifetime > 0 else None
+            _relay(client, upstream_sock, deadline)
+
+    def _relay_http(
+        self, client: socket.socket, upstream_sock: socket.socket, proxy: upstream.Proxy
+    ) -> None:
+        """Relay a plain-HTTP response, reading the status line first."""
+        ctx: GatewayContext = self.server.ctx  # type: ignore[attr-defined]
+        try:
+            upstream_sock.settimeout(ctx.connect_timeout)
+            head = b""
+            while b"\r\n\r\n" not in head and len(head) < MAX_HEAD:
+                chunk = upstream_sock.recv(4096)
+                if not chunk:
+                    break
+                head += chunk
+            status = 0
+            first = head.split(b"\r\n", 1)[0].decode("latin-1", "replace")
+            pieces = first.split(" ")
+            if len(pieces) >= 2:
+                try:
+                    status = int(pieces[1])
+                except ValueError:
+                    status = 0
+            if status:
+                ctx.note_status(proxy, status)
+            if head:
+                client.sendall(head)
+        except OSError:
+            upstream_sock.close()
+            return
+        lifetime = ctx.tunnel_lifetime
+        deadline = time.monotonic() + lifetime if lifetime > 0 else None
+        _relay(client, upstream_sock, deadline)
+
+
+class GatewayServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address: Tuple[str, int], context: GatewayContext) -> None:
+        self.ctx = context
+        super().__init__(address, _Handler)
+
+    def handle_error(self, request, client_address) -> None:
+        try:
+            self.ctx.count("errors")
+        except Exception:
+            pass
