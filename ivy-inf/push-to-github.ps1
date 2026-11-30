@@ -43,8 +43,12 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
 if (-not (Get-Command tar -ErrorAction SilentlyContinue)) {
   Fail "tar not found. Windows 10/11 ships tar.exe; add it to PATH."
 }
-if (-not (Test-Path (Join-Path $PSScriptRoot "fork\patch_ivy_inf.py"))) {
-  Fail "fork\patch_ivy_inf.py missing; run this script from the IV-INF folder."
+$PatchScript = @(
+  (Join-Path $PSScriptRoot "fork\patch_ivy_inf.py"),
+  (Join-Path $PSScriptRoot "patch_ivy_inf.py")
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $PatchScript) {
+  Fail "patch_ivy_inf.py not found beside this script or in fork\."
 }
 
 if ($Token) { $env:GIT_TERMINAL_PROMPT = "0" }
@@ -104,7 +108,7 @@ $already = (Get-Content -Raw $service) -match "IVY INF binary not found"
 if ($already) {
   Write-Host "patch already present; skipping"
 } else {
-  Invoke-Python @((Join-Path $PSScriptRoot "fork\patch_ivy_inf.py"), $WorkDir)
+  Invoke-Python @($PatchScript, $WorkDir)
 }
 
 Step "add the IVY INF program and workflow"
@@ -116,7 +120,7 @@ if ($LASTEXITCODE -ge 8) { Fail "robocopy of the program failed" }
 
 $forkDst = Join-Path $WorkDir "ivy-inf\fork"
 New-Item -ItemType Directory -Force -Path $forkDst | Out-Null
-Copy-Item (Join-Path $PSScriptRoot "fork\patch_ivy_inf.py") $forkDst -Force
+Copy-Item $PatchScript $forkDst -Force
 if (Test-Path (Join-Path $PSScriptRoot "README.md")) {
   Copy-Item (Join-Path $PSScriptRoot "README.md") (Join-Path $WorkDir "ivy-inf\README.md") -Force
 }
@@ -124,10 +128,19 @@ if (Test-Path (Join-Path $PSScriptRoot "push-to-github.ps1")) {
   Copy-Item (Join-Path $PSScriptRoot "push-to-github.ps1") (Join-Path $WorkDir "ivy-inf\push-to-github.ps1") -Force
 }
 
-$workflowSrc = Join-Path $PSScriptRoot ".github\workflows\build.yml"
+$workflowSrc = @(
+  (Join-Path $PSScriptRoot ".github\workflows\build.yml"),
+  (Join-Path $PSScriptRoot "..\.github\workflows\ivy-inf.yml")
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
 $workflowDst = Join-Path $WorkDir ".github\workflows\ivy-inf.yml"
-New-Item -ItemType Directory -Force -Path (Split-Path $workflowDst) | Out-Null
-Copy-Item $workflowSrc $workflowDst -Force
+if ($workflowSrc) {
+  New-Item -ItemType Directory -Force -Path (Split-Path $workflowDst) | Out-Null
+  if ((Resolve-Path $workflowSrc).Path -ne $workflowDst) {
+    Copy-Item $workflowSrc $workflowDst -Force
+  }
+} else {
+  Write-Host "workflow template not found; the repo keeps its existing .github/workflows."
+}
 
 if ($BuildProgram) {
   Step "build ivyinf.exe"
