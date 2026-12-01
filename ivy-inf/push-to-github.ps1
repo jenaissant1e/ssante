@@ -4,15 +4,15 @@
 #   .\push-to-github.ps1
 #
 # The script downloads justvoiden/IV, applies the IVY INF patch, adds the
-# program and workflow, then commits and pushes to jenaissant1e/Ivy-Infinite.
+# program and workflow, then commits and pushes to jenaissant1e/ssante.
 # The token is passed to git on the command line only; the stored remote is
 # always the plain HTTPS URL.
 
 [CmdletBinding()]
 param(
-  [string]$Repo = "https://github.com/jenaissant1e/Ivy-Infinite.git",
+  [string]$Repo = "https://github.com/jenaissant1e/ssante.git",
   [string]$Upstream = "https://github.com/justvoiden/IV.git",
-  [string]$WorkDir = (Join-Path $PSScriptRoot "build\Ivy-Infinite"),
+  [string]$WorkDir = (Join-Path $PSScriptRoot "build\ssante"),
   [string]$Token = $env:GH_TOKEN,
   [switch]$Force,
   [switch]$BuildProgram,

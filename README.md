@@ -1,4 +1,197 @@
-```text
+<div align="center">
+<img src="ivy-inf/brand/ivyinf-logo-256.png" width="112" alt="IVY">
+
+<h1>IVY INFINITE</h1>
+
+<p><strong>A privacy-first Windows coding agent.<br>
+No telemetry. No usage wall. A different exit every request.</strong></p>
+
+<p>
+<img src="https://img.shields.io/badge/platform-Windows%20x64-FF6A00?style=flat-square&labelColor=111111" alt="Windows x64">
+<img src="https://img.shields.io/badge/version-1.1.1-FF6A00?style=flat-square&labelColor=111111" alt="1.1.1">
+<img src="https://img.shields.io/badge/base-OpenCode%202.4.1-FF6A00?style=flat-square&labelColor=111111" alt="OpenCode 2.4.1">
+<img src="https://img.shields.io/badge/telemetry-none-FF6A00?style=flat-square&labelColor=111111" alt="No telemetry">
+<img src="https://img.shields.io/badge/license-MIT-FF6A00?style=flat-square&labelColor=111111" alt="MIT">
+</p>
+
+<img src="ivy-inf/brand/ivyinf-banner-1280.png" width="100%" alt="IVY INFINITE">
+</div>
+
+## What this is
+
+IVY INFINITE is a fork of [OpenCode](https://github.com/anomalyco/opencode) rebuilt for Windows with the outbound path under your control. Every provider request can leave through a rotating residential exit, a SOCKS5 tunnel, Tor or Psiphon. The session survives the moment a free-tier provider says no.
+
+| Layer | What you get |
+|---|---|
+| **Egress** | Six routing modes, three rotation strategies, live exit proof in the panel |
+| **Limit shield** | 402 and 429 both trigger rotate-and-replay, never a dead composer |
+| **Identity** | One exit per connection; keep-alive off across rotations, so no TLS session survives the switch |
+| **Footprint** | Sentry, OpenTelemetry export and phone-home removed at the source |
+| **Base** | OpenCode 2.4.1 — Code Mode, automations, remote machines, session search |
+
+---
+
+## How a request moves
+
+1. The provider call enters the egress layer with the active profile.
+2. The router picks an exit: sticky for a TTL, rotating per connection, or random per request.
+3. The request leaves through that exit; rotating exits send `connection: close` and disable keep-alive.
+4. A 402 or 429 marks the provider's quota, rotates the exit and replays the call.
+5. A dead exit fails over to the next one and is counted; the request still completes.
+
+---
+
+## Egress
+
+Six modes, selected from the panel or saved as a profile:
+
+| Mode | Path | Identity |
+|---|---|---|
+| `ivinf` | IVY INF gateway, local HTTP proxy | Rotating residential pool |
+| `ipvanish` | IPVanish SOCKS5 | Datacenter, stable |
+| `psiphon` | Psiphon console client, tunnelled | Psiphon network |
+| `tor` | Tor, optional bridges | Tor exit |
+| `ipv6` | Native IPv6 egress, IPv4 fallback | Your prefix |
+| `custom` | Any HTTP, HTTPS or SOCKS5 URL | Whatever you point it at |
+
+**Strategies.** `sticky` holds one exit for a TTL, `rotate` takes a fresh exit per connection, `random` picks per request.
+
+**Failover.** A 402 or 429 rotates the active exit, clears that provider's quota state and replays the request. Exits that stop answering are cooled down and skipped.
+
+**Exit proof.** The panel reads the live exit IP and ASN through the active proxy, not through the direct line. Device support reports IPv6 prefix availability, adapter bindings and VPN adapters on the machine.
+
+---
+
+## IVY INF gateway
+
+The gateway lives in [`ivy-inf/`](ivy-inf/). It is a local HTTP proxy with a validated pool and a rotation cursor.
+
+- **Pool** — residential endpoints, validated on load, ranked by first-byte latency.
+- **Router** — round-robin, random or sticky; per-connection cursor; cooldown on failure.
+- **Probe** — bare-IP check with passthrough rejection, so a proxy that answers with its own body is dropped.
+- **Admin** — `GET /status`, `POST /rotate`, `POST /reload`, `POST /refresh`, `POST /config`.
+- **Toolchain** — `proxy_check`, `rotator`, `ipv6_rotator`, `pool_refresh`, bundled beside the binary and reachable as subcommands.
+
+```powershell
+ivyinf --version              # IVY INF 1.1.0
+ivyinf rotator --help         # SOCKS5 + HTTP rotator
+ivyinf refresh --help         # rebuild and rank the pool
+ivyinf ipv6 --status          # adapter and prefix report
+```
+
+Verify the path yourself:
+
+```powershell
+curl.exe -x http://127.0.0.1:60909 https://api.ipify.org
+curl.exe -x http://127.0.0.1:60909 https://api.ipify.org
+```
+
+Two different addresses is the expected result.
+
+---
+
+## What was removed
+
+- Sentry crash reporting, OpenTelemetry trace export, error-report phone-home.
+- The provider auto-updater calls.
+- The composer lockout panel and the upsell modal.
+
+What replaced them: local session usage tracking, one-click session revival and egress preferences that persist across restarts.
+
+---
+
+## Install
+
+**Windows x64, signed NSIS installer.**
+
+Download: [iii.rocks/app](https://iii.rocks/app/) · checksums: [SHA256SUMS.txt](https://iii.rocks/downloads/SHA256SUMS.txt)
+
+```
+IVY-INF-Setup-1.1.1-x64.exe
+sha256  357c44457f9716b848a8ec62dcf371a8a9239f10ca29d6f211d7a857ed5a7a08
+```
+
+The installer carries the CLI, the gateway binary and the network resources. No first-run download.
+
+---
+
+## Build
+
+**Prerequisites** — [Bun](https://bun.sh) 1.4+, Windows x64. Go is only needed to rebuild `vpngate-proxy`.
+
+```powershell
+git clone https://github.com/jenaissant1e/ssante
+cd ssante
+bun install
+
+# 1. CLI
+cd packages/cli
+bun run script/build.ts --single
+Copy-Item -Recurse -Force dist\cli-windows-x64 dist\cli-windows-x64-baseline
+
+# 2. Desktop
+cd ..\desktop
+$env:OPENCODE_CHANNEL = "prod"
+$env:OPENCODE_VERSION = "1.1.1"
+bun run build
+Set-Content -NoNewline resources\opencode-cli.version "1.1.1"
+
+# 3. Package
+bun run pack
+```
+
+Installer output: `dist/desktop/opencode-desktop-win-x64.exe`.
+
+Network binaries (`tor`, `psiphon`, `ivyinf`) are fetched into `packages/desktop/resources/network/` by:
+
+```powershell
+cd packages/desktop
+bun run script/network-dependencies.ts
+```
+
+---
+
+## Repository
+
+```
+packages/
+  app/         desktop renderer — egress panel, composer, session UI
+  cli/         the opencode CLI, windows-x64 baseline build
+  client/      typed API client and generated types
+  desktop/     Electron shell, packaging, network resources
+  protocol/    effect/http-api schemas, including egress
+  server/      the service — egress-service, provider transport
+  util/        shared helpers, egress router
+ivy-inf/
+  program/     gateway source, PyInstaller spec
+  brand/       logo, banner, social card, renderer
+  toolchain/   standalone proxy and IPv6 utilities
+```
+
+---
+
+## Verify the chain
+
+```powershell
+$svc = Get-Content "$env:USERPROFILE\.local\state\opencode\service.json" -Raw | ConvertFrom-Json
+curl.exe -u "opencode:$($svc.password)" "$($svc.url)/api/experimental/egress"
+```
+
+```json
+{"activeProvider":"ivinf","active":"http://127.0.0.1:60909","autoRotate429":true}
+```
+
+---
+
+## Credits
+
+- **IVY INF gateway, provider integration, limit shield** — III
+- **Original fork** — [@itsmevoiden](https://github.com/itsmevoiden)
+- **Build and distribution** — [@jenaissant1e](https://github.com/jenaissant1e)
+
+Built on [anomalyco/opencode](https://github.com/anomalyco/opencode). MIT.
+
+<div align="center"><pre>
 .-==-. .-==-.      .-==-.
 :#@@#:  :#@@#:    :#@@#:
 .*@@*.   .*@@*.  .*@@*.
@@ -6,107 +199,4 @@
 .*@@*.     .*@@@@@@*.
 :#@@#:      .*@@@@*.
 '-==-'       '-==-'
-```
-
-# IV (Ivy)
-
-Privacy-first Windows desktop coding agent built on [OpenCode](https://github.com/anomalyco/opencode) (`v2.4.1`). Zero telemetry, built-in egress routing, session renewal, Markdown rules, and support for free, local, and BYOK models.
-
-<p align="center"><img src="ivy-inf/brand/ivyinf-banner-1280.png" alt="IVY INF" width="100%"></p>
-
-- **Website & Download:** [iii.rocks/app](https://iii.rocks/app/)
-- **Changelog:** [iii.rocks/app/changelog](https://iii.rocks/app/changelog/)
-
-## Credits
-
-- **IV** — original fork by [@itsvoiden](https://github.com/itsvoiden)
-- **IVY INF gateway, provider integration, limit shield** — III
-- **This build and distribution** — [@jenaissant1e](https://github.com/jenaissant1e)
-
-### IVY INF
-
-The rotating exit gateway lives in `ivy-inf/`. It serves a local HTTP proxy, rotates the active exit every 5 seconds, rotates immediately on HTTP 429, and serves a dashboard at `http://127.0.0.1:8899/`. Build it with `ivy-inf/program/build.ps1`, set `IVYINF_BINARY`, then run `packages/desktop/script/network-dependencies.ts`.
-
----
-
-## Features
-
-- **Telemetry stripped out** — Sentry crash reporting, OpenTelemetry trace export, error-report phone-home, and upstream auto-updater calls are removed at the source.
-- **Built-in egress routing** — route outbound requests through **Direct (IPv6/IPv4)**, a **Custom** HTTP/HTTPS/SOCKS5 proxy, **IPVanish** SOCKS5, or the **IVY INF** rotating gateway. WARP, Psiphon, Lantern, I2P, and VPNGate are removed.
-- **Device support check & VPN detection** — inspects Windows IPv6 adapter bindings, global IPv6 prefix availability, active VPN adapters, and live exit ASN directly in the egress panel, with a one-click IPv6 enabler and Split Tunneling guidance.
-- **Session renewal & free-limit recovery** — removes the composer lockout panel and upsell modal, supports one-click session revival, and persists Auto-renew and last-used egress preferences across restarts.
-- **Plain Markdown rules & local usage tracker** — manage repository rules from the composer and track local 1h/24h session usage and rate limits.
-- **OpenCode v2.4.1 foundation** — includes the refreshed v2.4.1 UI, Code Mode, Automations, remote Machines, session search, and Windows taskbar badges/jump lists.
-
----
-
-## Download (Windows)
-
-Grab the latest signed Windows x64 installer from [iii.rocks/app/#install](https://iii.rocks/app/#install).
-
-SHA-256 checksums for every release are published at `https://iii.rocks/downloads/SHA256SUMS.txt`.
-
----
-
-## Building from Source
-
-### Prerequisites
-
-- [Bun](https://bun.sh/) `1.4+`
-- [Go](https://go.dev/) `1.22+` *(optional — only needed to rebuild `vpngate-proxy`)*
-- Windows x64 (for packaging the NSIS desktop installer)
-
-### Install dependencies
-
-```bash
-bun install
-```
-
-### Run Desktop in Dev Mode
-
-```bash
-cd packages/desktop
-bun run dev
-```
-
-### Download Portable Network Dependencies (Windows)
-
-Bundled binaries (`tor`, `usque`, `ptc`, `lantern-headless`, `emissary-cli`, `vpngate-proxy`) are excluded from git and fetched into `packages/desktop/resources/network/` before packaging:
-
-```bash
-cd packages/desktop
-bun run script/network-dependencies.ts
-```
-
-### Build CLI + Windows Installer
-
-```powershell
-$env:OPENCODE_CHANNEL = "prod"
-$env:OPENCODE_VERSION = "1.1.1"
-
-# 1. Build CLI
-cd packages/cli
-bun run script/build.ts --single
-Copy-Item -Recurse -Force dist\cli-windows-x64 dist\cli-windows-x64-baseline
-
-# 2. Build & pack Desktop
-cd ..\desktop
-bun run build
-Set-Content -NoNewline resources\opencode-cli.version "1.1.1"
-bun run pack
-
-# 3. Pack NSIS installer
-$stage = "$PWD\dist-stage-app"
-Copy-Item -Recurse -Force ..\..\dist\desktop\app $stage
-$env:OPENCODE_DESKTOP_APP = $stage
-bun run pack
-Remove-Item -Recurse -Force $stage
-```
-
-The installer outputs to `dist/desktop/opencode-desktop-win-x64.exe`.
-
----
-
-## Credits & License
-
-Built on top of [anomalyco/opencode](https://github.com/anomalyco/opencode). Released under the [MIT License](LICENSE).
+</pre></div>
