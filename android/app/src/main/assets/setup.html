@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>IVY INF</title>
+<style>
+  :root {
+    --bg: #0b0b0b; --card: #131313; --line: #242424; --text: #ececec;
+    --muted: #8b8b8b; --accent: #ff6a00; --accent-dim: #ff6a0022; --danger: #ff4d4d;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 15px/1.55 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    padding: calc(28px + env(safe-area-inset-top)) 22px calc(24px + env(safe-area-inset-bottom));
+    display: flex; justify-content: center;
+  }
+  .wrap { width: 100%; max-width: 26rem; }
+  body { align-items: center; min-height: 100vh; }
+  header { margin-bottom: 26px; }
+  .mark { display: block; width: 104px; height: auto; }
+  .kicker { display: block; margin-top: 7px; font-size: 10.5px; letter-spacing: .22em; text-transform: uppercase; color: var(--muted); }
+
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+  .panel + .panel { margin-top: 14px; }
+  label.field { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+  input {
+    width: 100%; height: 48px; padding: 0 14px; border-radius: 11px;
+    border: 1px solid var(--line); background: #0e0e0e; color: var(--text);
+    font: inherit; font-variant-numeric: tabular-nums; outline: none;
+  }
+  input::placeholder { color: #5a5a5a; }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+  .gap { height: 14px; }
+
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: #0e0e0e; border: 1px solid var(--line);
+         border-radius: 11px; padding: 4px; margin-bottom: 14px; }
+  .seg button {
+    height: 38px; border: 0; border-radius: 8px; background: none; color: var(--muted);
+    font: inherit; font-size: 13px; letter-spacing: .02em;
+  }
+  .seg button.on { background: #1d1d1d; color: var(--text); }
+
+  button.primary {
+    width: 100%; height: 50px; margin-top: 16px; border: 0; border-radius: 12px;
+    background: var(--accent); color: #121212; font: 600 15px/1 inherit; letter-spacing: .02em;
+  }
+  button.primary:disabled { opacity: .55; }
+  button.primary:active:not(:disabled) { transform: translateY(1px); }
+  .ghost {
+    flex: 1; height: 44px; border: 1px solid var(--line); border-radius: 11px;
+    background: none; color: var(--muted); font: inherit; font-size: 13px;
+  }
+  .ghost.danger { color: var(--danger); border-color: #2a1a1a; }
+  .row { display: flex; gap: 10px; margin-top: 10px; }
+
+  .err { color: #ff8a8a; font-size: 13px; margin: 12px 0 0; min-height: 0; }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 14px 0 0; }
+  .hint code { color: var(--accent); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+  details { margin-top: 12px; color: var(--muted); font-size: 12.5px; }
+  summary { cursor: pointer; color: var(--text); font-size: 12.5px; }
+  details p { margin: 8px 0 0; }
+  details code { color: var(--accent); font-family: ui-monospace, Menlo, Consolas, monospace; }
+
+  .server { display: flex; align-items: center; gap: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); flex: none; }
+  .server .meta { min-width: 0; }
+  .server .meta span { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .server .meta b { display: block; font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  footer { margin-top: 22px; text-align: center; color: #5f5f5f; font-size: 11.5px; line-height: 1.7; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img class="mark" src="logo.png" alt="IVY INF">
+    <span class="kicker">mobile client</span>
+  </header>
+
+  <section id="ready" class="panel" hidden>
+    <div class="server">
+      <i class="dot"></i>
+      <div class="meta"><span>Paired</span><b id="host">&mdash;</b></div>
+    </div>
+    <button id="open" class="primary">Open</button>
+    <div class="row">
+      <button id="change" class="ghost">Change server</button>
+      <button id="forget" class="ghost danger">Forget</button>
+    </div>
+    <p id="readyErr" class="err"></p>
+  </section>
+
+  <section id="setup" class="panel" hidden>
+    <label class="field" for="base">Server</label>
+    <input id="base" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="192.168.1.20:4096">
+
+    <div class="gap"></div>
+    <div class="seg" id="seg">
+      <button data-mode="code" class="on">Pairing link</button>
+      <button data-mode="password">Password</button>
+    </div>
+
+    <label class="field" for="secret" id="secretLabel">Pairing link or code</label>
+    <input id="secret" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="paste the link from opencode pair">
+
+    <button id="connect" class="primary">Connect</button>
+    <p class="err" id="err"></p>
+
+    <details>
+      <summary>Where do I get the code?</summary>
+      <p>On the machine running IVY INF, run <code>opencode pair</code>. It prints single-use links valid for five minutes. Paste one whole, or paste just the code.</p>
+      <p>The phone must reach the service. On the same Wi-Fi run it with <code>--hostname 0.0.0.0</code>, or use USB with <code>adb reverse tcp:4096 tcp:4096</code> and connect to <code>127.0.0.1:4096</code>.</p>
+    </details>
+    <p class="hint">Chat, egress and the limit shield all run on the desktop. This device is the window.</p>
+  </section>
+
+  <footer>session lasts 30 days<br>revoked when the server password rotates</footer>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const state = { mode: "code", busy: false };
+  const back = new URLSearchParams(location.search).has("back");
+
+  function show(which) {
+    $("ready").hidden = which !== "ready";
+    $("setup").hidden = which !== "setup";
+  }
+
+  function render() {
+    let s = { configured: false };
+    try { s = JSON.parse(IvyNative.state()); } catch (e) {}
+    if (s.configured) {
+      $("host").textContent = s.label || s.base;
+      $("base").value = s.base;
+      show("ready");
+      if (!back) setTimeout(() => { if (!$("ready").hidden) openServer(); }, 350);
+    } else {
+      $("secret").value = "";
+      show("setup");
+    }
+  }
+
+  function openServer() {
+    if (state.busy) return;
+    busy(true);
+    IvyNative.open();
+  }
+
+  function busy(on) {
+    state.busy = on;
+    $("connect").disabled = on;
+    $("connect").textContent = on ? "Connecting..." : "Connect";
+    $("open").disabled = on;
+    $("open").textContent = on ? "Opening..." : "Open";
+  }
+
+  function fail(message) {
+    busy(false);
+    const target = $("ready").hidden ? $("err") : $("readyErr");
+    $("err").textContent = "";
+    $("readyErr").textContent = "";
+    target.textContent = message;
+  }
+
+  window.ivyEvent = function (raw) {
+    let e;
+    try { e = JSON.parse(raw); } catch (err) { return; }
+    if (e.kind === "busy") { busy(true); $("err").textContent = ""; $("readyErr").textContent = ""; return; }
+    if (e.kind === "error") { fail(e.message || "Something went wrong."); return; }
+    if (e.kind === "state") render();
+  };
+
+  $("seg").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-mode]");
+    if (!b) return;
+    state.mode = b.dataset.mode;
+    [...$("seg").children].forEach((x) => x.classList.toggle("on", x === b));
+    $("secretLabel").textContent = state.mode === "code" ? "Pairing code" : "Server password";
+    $("secret").placeholder = state.mode === "code" ? "paste the link from opencode pair" : "opencode server password";
+    $("secret").type = state.mode === "password" ? "password" : "text";
+    $("secret").focus();
+  });
+  $("secret").type = "text";
+
+  $("connect").addEventListener("click", () => {
+    if (state.busy) return;
+    const base = $("base").value.trim();
+    const secret = $("secret").value.trim();
+    $("err").textContent = "";
+    if (!base) { $("err").textContent = "Enter the server address."; return; }
+    if (!secret) { $("err").textContent = state.mode === "code" ? "Paste the pairing link or code." : "Enter the password."; return; }
+    busy(true);
+    IvyNative.connect(base, state.mode, secret);
+  });
+
+  $("open").addEventListener("click", openServer);
+  $("forget").addEventListener("click", () => {
+    $("host").textContent = "—";
+    IvyNative.forget();
+    setTimeout(render, 120);
+  });
+  $("change").addEventListener("click", () => {
+    $("base").value = $("base").value || "";
+    $("secret").value = "";
+    show("setup");
+    $("base").focus();
+  });
+  $("secret").addEventListener("keydown", (e) => { if (e.key === "Enter") $("connect").click(); });
+  $("base").addEventListener("keydown", (e) => { if (e.key === "Enter") $("secret").focus(); });
+
+  document.addEventListener("DOMContentLoaded", render);
+  if (document.readyState !== "loading") render();
+</script>
+</body>
+</html>

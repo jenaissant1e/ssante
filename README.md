@@ -113,6 +113,17 @@ sha256  357c44457f9716b848a8ec62dcf371a8a9239f10ca29d6f211d7a857ed5a7a08
 
 The installer carries the CLI, the gateway binary and the network resources. No first-run download.
 
+### Android
+
+A paired client lives in [android/](android/). The phone renders the same web UI and drives the same server; the agent, egress and limit shield stay on the desktop.
+
+```powershell
+cd android
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-apk.ps1
+```
+
+Pair on the desktop with `opencode pair`, then start the service where the phone can reach it: `--hostname 0.0.0.0` on the LAN, or `adb reverse tcp:4096 tcp:4096` over USB.
+
 ---
 
 ## Build
