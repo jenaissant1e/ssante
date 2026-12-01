@@ -28,7 +28,7 @@ On the desktop:
 opencode pair
 ```
 
-Copy the code into the app within five minutes. It is single use.
+Paste the printed link (or just its code) into the app within five minutes. It is single use.
 
 The phone must be able to reach the service:
 
@@ -50,6 +50,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-apk.ps1
 
 Output: `dist/IVY-INF-android-1.0.0.apk`, signed with `keystore/ivy-sideload.jks`
 (generated on first run). Flags: `-SdkRoot`, `-VersionName`, `-VersionCode`, `-Output`.
+
+The signed build is attached to the `android-1.0.0` release.
 
 ### Android Studio
 
