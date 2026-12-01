@@ -1,6 +1,0 @@
-build/
-dist/
-keystore/
-.gradle/
-local.properties
-*.iml
