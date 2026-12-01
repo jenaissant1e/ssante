@@ -17,10 +17,9 @@
     background: var(--bg); color: var(--text);
     font: 15px/1.55 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
     padding: calc(28px + env(safe-area-inset-top)) 22px calc(24px + env(safe-area-inset-bottom));
-    display: flex; justify-content: center;
+    display: flex; justify-content: center; align-items: center; min-height: 100vh;
   }
   .wrap { width: 100%; max-width: 26rem; }
-  body { align-items: center; min-height: 100vh; }
   header { margin-bottom: 26px; }
   .mark { display: block; width: 104px; height: auto; }
   .kicker { display: block; margin-top: 7px; font-size: 10.5px; letter-spacing: .22em; text-transform: uppercase; color: var(--muted); }
@@ -55,6 +54,7 @@
     flex: 1; height: 44px; border: 1px solid var(--line); border-radius: 11px;
     background: none; color: var(--muted); font: inherit; font-size: 13px;
   }
+  .ghost.wide { width: 100%; margin-top: 10px; }
   .ghost.danger { color: var(--danger); border-color: #2a1a1a; }
   .row { display: flex; gap: 10px; margin-top: 10px; }
 
@@ -73,6 +73,15 @@
   .server .meta b { display: block; font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   footer { margin-top: 22px; text-align: center; color: #5f5f5f; font-size: 11.5px; line-height: 1.7; }
+
+  .scanner { position: fixed; inset: 0; z-index: 30; background: #000; display: flex; align-items: center; justify-content: center; }
+  .scanner video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .scan-frame { width: min(70vw, 290px); aspect-ratio: 1 / 1; border: 2px solid var(--accent); border-radius: 20px;
+                box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .58); }
+  .scan-bar { position: absolute; left: 0; right: 0; bottom: calc(26px + env(safe-area-inset-bottom)); padding: 0 24px;
+              text-align: center; }
+  .scan-bar p { color: #cfcfcf; font-size: 13px; margin: 0 0 12px; text-shadow: 0 1px 6px #000; }
+  .scan-bar .ghost { width: 100%; max-width: 26rem; background: #000a; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -98,7 +107,7 @@
 
   <section id="setup" class="panel" hidden>
     <label class="field" for="base">Server</label>
-    <input id="base" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="192.168.1.20:4096">
+    <input id="base" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="host:port or paste a pairing link">
 
     <div class="gap"></div>
     <div class="seg" id="seg">
@@ -108,14 +117,16 @@
 
     <label class="field" for="secret" id="secretLabel">Pairing link or code</label>
     <input id="secret" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="paste the link from opencode pair">
+    <button id="scanBtn" class="ghost wide" type="button">Scan QR with camera</button>
 
     <button id="connect" class="primary">Connect</button>
     <p class="err" id="err"></p>
 
     <details>
       <summary>Where do I get the code?</summary>
-      <p>On the machine running IVY INF, run <code>opencode pair</code>. It prints single-use links valid for five minutes. Paste one whole, or paste just the code.</p>
-      <p>The phone must reach the service. On the same Wi-Fi run it with <code>--hostname 0.0.0.0</code>, or use USB with <code>adb reverse tcp:4096 tcp:4096</code> and connect to <code>127.0.0.1:4096</code>.</p>
+      <p>In the desktop app open <b>Settings &rarr; Pairing &rarr; Pair a device</b>, or run <code>opencode pair</code>. It prints a single-use link valid for five minutes, and the same link as a QR.</p>
+      <p>Paste the link whole or scan it. The link carries its own server address, including the remote tunnel, so the Server field is optional.</p>
+      <p>For a LAN address the phone must reach the service: <code>--hostname 0.0.0.0</code>, or USB with <code>adb reverse tcp:4096 tcp:4096</code>.</p>
     </details>
     <p class="hint">Chat, egress and the limit shield all run on the desktop. This device is the window.</p>
   </section>
@@ -123,9 +134,19 @@
   <footer>session lasts 30 days<br>revoked when the server password rotates</footer>
 </div>
 
+<div id="scanner" class="scanner" hidden>
+  <video id="cam" playsinline muted autoplay></video>
+  <div class="scan-frame"></div>
+  <div class="scan-bar">
+    <p id="scanNote">Point the camera at the pairing QR.</p>
+    <button id="scanCancel" class="ghost" type="button">Cancel</button>
+  </div>
+</div>
+
+<script src="jsqr.min.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
-  const state = { mode: "code", busy: false };
+  const state = { mode: "code", busy: false, scan: null, raf: 0 };
   const back = new URLSearchParams(location.search).has("back");
 
   function show(which) {
@@ -177,24 +198,37 @@
     if (e.kind === "state") render();
   };
 
+  function parseLink(text) {
+    const m = String(text || "").match(/^(.*?)\/auth\/connect\/([^?#]+)/);
+    if (!m) return null;
+    return { base: m[1] || "", code: decodeURIComponent(m[2]) };
+  }
+
   $("seg").addEventListener("click", (ev) => {
     const b = ev.target.closest("button[data-mode]");
     if (!b) return;
     state.mode = b.dataset.mode;
     [...$("seg").children].forEach((x) => x.classList.toggle("on", x === b));
-    $("secretLabel").textContent = state.mode === "code" ? "Pairing code" : "Server password";
+    $("secretLabel").textContent = state.mode === "code" ? "Pairing link or code" : "Server password";
     $("secret").placeholder = state.mode === "code" ? "paste the link from opencode pair" : "opencode server password";
     $("secret").type = state.mode === "password" ? "password" : "text";
+    $("scanBtn").hidden = state.mode !== "code";
     $("secret").focus();
   });
   $("secret").type = "text";
+
+  // A pasted link overrides the server field with its own origin.
+  $("secret").addEventListener("input", () => {
+    const link = parseLink($("secret").value);
+    if (link && link.base) $("base").value = link.base.replace(/\/$/, "");
+  });
 
   $("connect").addEventListener("click", () => {
     if (state.busy) return;
     const base = $("base").value.trim();
     const secret = $("secret").value.trim();
     $("err").textContent = "";
-    if (!base) { $("err").textContent = "Enter the server address."; return; }
+    if (!base && !parseLink(secret)) { $("err").textContent = "Enter the server address, or paste a pairing link."; return; }
     if (!secret) { $("err").textContent = state.mode === "code" ? "Paste the pairing link or code." : "Enter the password."; return; }
     busy(true);
     IvyNative.connect(base, state.mode, secret);
@@ -207,13 +241,80 @@
     setTimeout(render, 120);
   });
   $("change").addEventListener("click", () => {
-    $("base").value = $("base").value || "";
     $("secret").value = "";
     show("setup");
     $("base").focus();
   });
   $("secret").addEventListener("keydown", (e) => { if (e.key === "Enter") $("connect").click(); });
   $("base").addEventListener("keydown", (e) => { if (e.key === "Enter") $("secret").focus(); });
+
+  // ---- QR scanner ----
+  function stopScan() {
+    cancelAnimationFrame(state.raf);
+    if (state.scan) state.scan.getTracks().forEach((t) => t.stop());
+    state.scan = null;
+    $("scanner").hidden = true;
+    $("cam").srcObject = null;
+  }
+
+  async function startScan() {
+    $("scanner").hidden = false;
+    $("scanNote").textContent = "Starting camera...";
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $("scanNote").textContent = "This device has no camera API. Paste the link instead.";
+      return;
+    }
+    try {
+      state.scan = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: "environment" } }
+      });
+      const video = $("cam");
+      video.srcObject = state.scan;
+      await video.play();
+      $("scanNote").textContent = "Point the camera at the pairing QR.";
+      tick();
+    } catch (e) {
+      $("scanNote").textContent = "Camera unavailable: " + ((e && e.message) || "denied") + ". Paste the link instead.";
+    }
+  }
+
+  function tick() {
+    if (!state.scan) return;
+    const video = $("cam");
+    if (video.readyState === 4 && video.videoWidth) {
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      if (window.jsQR) {
+        const hit = window.jsQR(frame.data, frame.width, frame.height, { inversionAttempts: "dontInvert" });
+        if (hit && hit.data) { scanned(hit.data); return; }
+      }
+    }
+    state.raf = requestAnimationFrame(tick);
+  }
+
+  function scanned(text) {
+    stopScan();
+    const link = parseLink(text);
+    $("secret").value = text;
+    if (link && link.base) $("base").value = link.base.replace(/\/$/, "");
+    if (!link) {
+      $("err").textContent = "That code is not a pairing link.";
+      return;
+    }
+    $("err").textContent = "";
+    busy(true);
+    IvyNative.connect($("base").value.trim(), "code", text);
+  }
+
+  $("scanBtn").addEventListener("click", startScan);
+  $("scanCancel").addEventListener("click", stopScan);
+  document.addEventListener("visibilitychange", () => { if (document.hidden && state.scan) stopScan(); });
+  window.addEventListener("pagehide", () => { if (state.scan) stopScan(); });
 
   document.addEventListener("DOMContentLoaded", render);
   if (document.readyState !== "loading") render();

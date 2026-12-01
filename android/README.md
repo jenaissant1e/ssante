@@ -30,6 +30,14 @@ opencode pair
 
 Paste the printed link (or just its code) into the app within five minutes. It is single use.
 
+The same link is shown as a QR in **Settings → Pairing → Pair a device**. Tap
+**Scan QR with camera** on the setup screen and point the phone at it. The app
+decodes the QR itself with jsQR, so no Play Services and no scanner app are
+involved. Camera permission is requested on first use.
+
+A pairing link carries its own origin, including the remote tunnel address, and
+overrides whatever is in the Server field.
+
 The phone must be able to reach the service:
 
 - **Same Wi-Fi** — start it on the LAN: `opencode serve --hostname 0.0.0.0 --port 4096`, then connect to `<pc-ip>:4096`.
@@ -48,10 +56,10 @@ Uses the SDK build tools directly. Needs JDK 17, build-tools 34, platform 35.
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build-apk.ps1
 ```
 
-Output: `dist/IVY-INF-android-1.0.0.apk`, signed with `keystore/ivy-sideload.jks`
+Output: `dist/IVY-INF-android-1.1.0.apk`, signed with `keystore/ivy-sideload.jks`
 (generated on first run). Flags: `-SdkRoot`, `-VersionName`, `-VersionCode`, `-Output`.
 
-The signed build is attached to the `android-1.0.0` release.
+The signed build is attached to the `android-1.1.0` release.
 
 ### Android Studio
 
@@ -73,6 +81,7 @@ app/src/main/assets/
 
 - **Back** at the web root returns to the server card, not to the launcher.
 - **401** on the main frame clears the token and reopens setup.
+- **QR** — camera preview, jsQR decode on every frame, auto-connect on a hit, camera released when the sheet closes.
 - **File uploads** in the composer open the system picker, multiple files allowed.
 - **Long sessions** keep the cookie for 30 days; the app flushes cookies on pause.
 
@@ -82,3 +91,5 @@ app/src/main/assets/
 - Cleartext HTTP is enabled for LAN use. Use a tunnel or HTTPS listener off-LAN.
 - The APK is signed with a local sideload key; builds from another key need an
   uninstall first.
+- QR scanning needs a camera; the permission can be denied and the link pasted
+  instead.

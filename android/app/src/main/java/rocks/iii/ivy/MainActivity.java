@@ -1,8 +1,10 @@
 package rocks.iii.ivy;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.net.Uri;
@@ -13,6 +15,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -39,10 +42,13 @@ public final class MainActivity extends Activity {
     private static final String KEY_TOKEN = "token";
     private static final String KEY_LABEL = "label";
     private static final int FILE_PICKER = 41;
+    private static final int CAMERA_ASK = 42;
+    private static final String VIDEO_CAPTURE = "android.webkit.resource.VIDEO_CAPTURE";
 
     private WebView web;
     private SharedPreferences prefs;
     private ValueCallback<Uri[]> pendingFiles;
+    private PermissionRequest pendingCamera;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     @Override
@@ -114,7 +120,8 @@ public final class MainActivity extends Activity {
             String base = ServerLink.normalize(rawBase);
             ServerLink.Link link = mode.equals("code") ? ServerLink.link(raw) : null;
             if (link != null) {
-                if (base == null && link.base != null) base = ServerLink.normalize(link.base);
+                // The pairing link carries its own origin, including the remote tunnel.
+                if (link.base != null) base = ServerLink.normalize(link.base);
                 raw = link.code;
             }
             if (base == null) {
@@ -269,6 +276,22 @@ public final class MainActivity extends Activity {
 
     private final class Chrome extends WebChromeClient {
         @Override
+        public void onPermissionRequest(PermissionRequest request) {
+            for (String resource : request.getResources()) {
+                if (VIDEO_CAPTURE.equals(resource)) {
+                    if (MainActivity.this.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[]{ resource });
+                    } else {
+                        pendingCamera = request;
+                        MainActivity.this.requestPermissions(new String[]{ Manifest.permission.CAMERA }, CAMERA_ASK);
+                    }
+                    return;
+                }
+            }
+            request.deny();
+        }
+
+        @Override
         public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
             if (pendingFiles != null) pendingFiles.onReceiveValue(null);
             pendingFiles = callback;
@@ -288,6 +311,22 @@ public final class MainActivity extends Activity {
             }
             return true;
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        if (request == CAMERA_ASK) {
+            PermissionRequest pending = pendingCamera;
+            pendingCamera = null;
+            if (pending == null) return;
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                pending.grant(new String[]{ VIDEO_CAPTURE });
+            } else {
+                pending.deny();
+            }
+            return;
+        }
+        super.onRequestPermissionsResult(request, permissions, results);
     }
 
     @Override

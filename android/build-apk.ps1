@@ -17,8 +17,8 @@
 [CmdletBinding()]
 param(
     [string]$SdkRoot = "",
-    [string]$VersionName = "1.0.0",
-    [int]$VersionCode = 1,
+    [string]$VersionName = "1.1.0",
+    [int]$VersionCode = 2,
     [string]$Output = ""
 )
 
