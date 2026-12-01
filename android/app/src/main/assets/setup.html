@@ -89,14 +89,14 @@
   .scanner { position: fixed; inset: 0; z-index: 30; background: #000; display: flex; align-items: center; justify-content: center; }
   .scanner video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .scan-frame { position: relative; width: min(68vw, 280px); aspect-ratio: 1 / 1; border: 2px solid var(--accent);
-                border-radius: 22px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .6); overflow: hidden; }
+                border-radius: 22px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .55); overflow: hidden; }
   .scan-frame:after { content: ""; position: absolute; left: 8%; right: 8%; top: 6%; height: 2px;
                       background: linear-gradient(90deg, transparent, var(--accent), transparent);
                       animation: sweep 2.2s ease-in-out infinite; }
   @keyframes sweep { 0%, 100% { top: 6%; opacity: .25; } 50% { top: 92%; opacity: 1; } }
   .scan-bar { position: absolute; left: 0; right: 0; bottom: calc(24px + env(safe-area-inset-bottom)); padding: 0 24px; text-align: center; }
   .scan-bar p { color: #cfcfcf; font-size: 13px; margin: 0 0 12px; text-shadow: 0 1px 6px #000; }
-  .scan-bar .ghost { max-width: 26rem; margin: 0 auto; background: #000a; }
+  .scan-bar .ghost { max-width: 26rem; margin: 10px auto 0; background: #000a; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -119,7 +119,7 @@
     <button id="manualToggle" class="ghost" type="button">Enter a link or password</button>
 
     <div id="manual" hidden>
-      <label class="field" for="base">Server <em>optional with a link</em></label>
+      <label class="field" for="base">Server <em>filled from the link</em></label>
       <input id="base" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="host:port">
       <div class="seg" id="seg">
         <button type="button" data-mode="code" class="on">Pairing link</button>
@@ -149,6 +149,7 @@
   <div class="scan-frame"></div>
   <div class="scan-bar">
     <p id="scanNote">Point the camera at the pairing QR.</p>
+    <button id="scanPaste" class="ghost" type="button">Paste the link instead</button>
     <button id="scanCancel" class="ghost" type="button">Cancel</button>
   </div>
 </div>
@@ -157,7 +158,56 @@
 <script>
   var $ = function (id) { return document.getElementById(id); };
   var back = new URLSearchParams(location.search).has("back");
-  var state = { busy: false, mode: "code", data: { current: -1, items: [] }, scan: null, raf: 0, opened: false, arm: -1, armTimer: 0 };
+  var state = { busy: false, mode: "code", data: { current: -1, items: [] }, opened: false, arm: -1, armTimer: 0 };
+
+  /* ---- pairing payload -------------------------------------------------
+     The desktop QR and the copy button carry {"code","urls"} JSON
+     (opencode pair --remote). Older links carry /auth/connect/<code>.
+     A bare code is accepted when the server field supplies the address. */
+
+  var CODE = /^[A-Za-z0-9_-]{8,}$/;
+
+  function cleanUrl(value) {
+    var text = String(value || "").trim();
+    if (!/^https?:\/\//i.test(text)) return "";
+    return text.replace(/\/+$/, "");
+  }
+
+  function parseInvite(text) {
+    var t = String(text || "").trim();
+    if (!t) return null;
+    if (t.charAt(0) === "{") {
+      var payload;
+      try { payload = JSON.parse(t); } catch (e) { return null; }
+      if (!payload || typeof payload.code !== "string") return null;
+      var code = payload.code.trim();
+      if (!CODE.test(code)) return null;
+      var urls = [];
+      if (payload.urls && payload.urls.length) {
+        for (var i = 0; i < payload.urls.length; i++) {
+          var u = cleanUrl(payload.urls[i]);
+          if (u && urls.indexOf(u) < 0) urls.push(u);
+        }
+      }
+      var single = cleanUrl(payload.url);
+      if (single && urls.indexOf(single) < 0) urls.push(single);
+      return { code: code, urls: urls };
+    }
+    var at = t.indexOf("/auth/connect/");
+    if (at >= 0) {
+      var rest = t.slice(at + "/auth/connect/".length);
+      var cut = rest.search(/[?#]/);
+      if (cut >= 0) rest = rest.slice(0, cut);
+      var linkCode = decodeURIComponent(rest.trim());
+      if (!CODE.test(linkCode)) return null;
+      var origin = at > 0 ? cleanUrl(t.slice(0, at)) : "";
+      return { code: linkCode, urls: origin ? [origin] : [] };
+    }
+    if (CODE.test(t)) return { code: t, urls: [] };
+    return null;
+  }
+
+  /* ---- saved servers --------------------------------------------------- */
 
   function servers() {
     try { return JSON.parse(IvyNative.servers()); } catch (e) { return { current: -1, items: [] }; }
@@ -185,12 +235,6 @@
     if (e.kind === "error") { fail(e.message); refresh(false); return; }
     if (e.kind === "list") { refresh(false); return; }
   };
-
-  function parseLink(text) {
-    var m = String(text || "").match(/^(.*?)\/auth\/connect\/([^?#]+)/);
-    if (!m) return null;
-    return { base: m[1] || "", code: decodeURIComponent(m[2]) };
-  }
 
   function refresh(allowAuto) {
     state.data = servers();
@@ -291,102 +335,181 @@
     if (b) setMode(b.getAttribute("data-mode"));
   });
 
-  $("secret").addEventListener("input", function () {
-    var link = parseLink($("secret").value);
-    if (link && link.base) $("base").value = link.base.replace(/\/$/, "");
-  });
-
   function connect(secretText) {
-    var secret = (secretText || $("secret").value).trim();
+    var secret = (secretText === undefined || secretText === null ? $("secret").value : secretText).trim();
     var base = $("base").value.trim();
     clearError();
-    if (!secret) { fail(state.mode === "code" ? "Paste the pairing link or code." : "Enter the server password."); return; }
-    if (!base && !parseLink(secret)) { fail("Enter the server address, or paste a pairing link."); return; }
+
+    if (!secret) {
+      fail(state.mode === "code" ? "Scan the QR, or paste the link from Pair a device." : "Enter the server password.");
+      return;
+    }
+
+    if (state.mode === "code") {
+      var invite = parseInvite(secret);
+      if (!invite) { fail("That is not a pairing link or code. Scan the QR again."); return; }
+      if (!invite.urls.length && !base) {
+        fail("That code carries no server address. Enter host:port first.");
+        return;
+      }
+      if (invite.urls.length) $("base").value = invite.urls[0];
+    } else if (!base) {
+      fail("Enter the server address first.");
+      return;
+    }
+
     busy(true, "Pairing...");
     IvyNative.connect(base, state.mode, secret);
   }
 
   $("connect").addEventListener("click", function () { connect(null); });
   $("secret").addEventListener("keydown", function (e) { if (e.key === "Enter") connect(null); });
+  $("secret").addEventListener("input", function () {
+    var invite = parseInvite($("secret").value);
+    if (invite && invite.urls.length) $("base").value = invite.urls[0];
+  });
 
   $("manualToggle").addEventListener("click", function () {
     $("manual").hidden = !$("manual").hidden;
     if (!$("manual").hidden) $("base").focus();
   });
 
+  /* ---- camera scanner -------------------------------------------------- */
+
+  var scan = { stream: null, raf: 0, hint: 0, frames: 0, last: 0, canvas: null };
+
+  function note(text) { $("scanNote").textContent = text; }
+
   function stopScan() {
-    cancelAnimationFrame(state.raf);
-    if (state.scan) state.scan.getTracks().forEach(function (t) { t.stop(); });
-    state.scan = null;
+    cancelAnimationFrame(scan.raf);
+    clearTimeout(scan.hint);
+    scan.raf = 0;
+    scan.hint = 0;
+    if (scan.stream) {
+      try { scan.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+    }
+    scan.stream = null;
+    var video = $("cam");
+    try { video.pause(); } catch (e) {}
+    video.srcObject = null;
     $("scanner").hidden = true;
-    $("cam").srcObject = null;
+  }
+
+  function cameraError(e) {
+    var name = e && e.name ? e.name : "error";
+    if (name === "NotAllowedError" || name === "SecurityError") return "Camera permission was denied. Allow it, or paste the link instead.";
+    if (name === "NotFoundError" || name === "OverconstrainedError") return "No back camera. Paste the link instead.";
+    if (name === "NotReadableError") return "The camera is held by another app. Close it and retry, or paste the link.";
+    return "Camera unavailable (" + name + "). Paste the link instead.";
   }
 
   function startScan() {
     clearError();
     $("scanner").hidden = false;
-    $("scanNote").textContent = "Starting camera...";
-    if (!window.isSecureContext) {
-      $("scanNote").textContent = "Camera needs a secure origin. Paste the link instead.";
-      return;
-    }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      $("scanNote").textContent = "No camera API on this WebView. Paste the link instead.";
-      return;
-    }
-    navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }
-    }).then(function (stream) {
-      state.scan = stream;
+    note("Starting camera...");
+
+    if (!window.isSecureContext) { note("Camera needs the app's local origin. Paste the link instead."); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { note("This WebView has no camera API. Paste the link instead."); return; }
+    if (typeof window.jsQR !== "function") { note("QR decoder did not load. Paste the link instead."); return; }
+
+    var wants = [
+      { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } },
+      { audio: false, video: { facingMode: "environment" } },
+      { audio: false, video: true }
+    ];
+
+    function open(stream) {
+      scan.stream = stream;
+      scan.frames = 0;
+      scan.last = 0;
       var video = $("cam");
       video.srcObject = stream;
-      return video.play().then(function () {
-        $("scanNote").textContent = "Point the camera at the pairing QR.";
+      note("Point the camera at the pairing QR.");
+
+      var ticking = false;
+      function go() {
+        if (ticking || !scan.stream) return;
+        ticking = true;
         tick();
+      }
+      /* The media promise can stay pending in a WebView; frames start the loop regardless. */
+      video.onloadedmetadata = go;
+      video.oncanplay = go;
+      if (video.readyState >= 1) go();
+      try {
+        var p = video.play();
+        if (p && p.then) p.then(go, go);
+      } catch (e) {}
+      setTimeout(go, 350);
+      clearTimeout(scan.hint);
+      scan.hint = setTimeout(function () {
+        if (scan.stream) note("No QR yet. Fill the frame, hold steady, or paste the link.");
+      }, 9000);
+    }
+
+    function attempt(i) {
+      navigator.mediaDevices.getUserMedia(wants[i]).then(open, function (e) {
+        if (i + 1 < wants.length) { attempt(i + 1); return; }
+        note(cameraError(e));
       });
-    }).catch(function (e) {
-      var name = e && e.name ? e.name : "error";
-      var text = name === "NotAllowedError" ? "Camera permission was denied. Paste the link instead."
-               : name === "NotFoundError" ? "No camera on this device. Paste the link instead."
-               : "Camera unavailable (" + name + "). Paste the link instead.";
-      $("scanNote").textContent = text;
-    });
+    }
+
+    attempt(0);
   }
 
   function tick() {
-    if (!state.scan) return;
+    if (!scan.stream) return;
+    scan.raf = requestAnimationFrame(tick);
     var video = $("cam");
-    if (video.readyState === 4 && video.videoWidth) {
-      var canvas = document.createElement("canvas");
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      var ctx = canvas.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      var frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      if (window.jsQR) {
-        var hit = window.jsQR(frame.data, frame.width, frame.height, { inversionAttempts: "dontInvert" });
-        if (hit && hit.data) { scanned(hit.data); return; }
+    if (!video || video.readyState < 2 || !video.videoWidth) return;
+
+    var now = Date.now();
+    if (now - scan.last < 90) return;
+    scan.last = now;
+
+    try {
+      var vw = video.videoWidth;
+      var vh = video.videoHeight;
+      var scale = Math.min(1, 720 / Math.max(vw, vh));
+      var w = Math.max(1, Math.round(vw * scale));
+      var h = Math.max(1, Math.round(vh * scale));
+      if (!scan.canvas) scan.canvas = document.createElement("canvas");
+      var canvas = scan.canvas;
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      var ctx = canvas.getContext("2d", { willReadFrequently: true }) || canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, w, h);
+      var frame = ctx.getImageData(0, 0, w, h);
+      scan.frames++;
+      var hit = window.jsQR(frame.data, frame.width, frame.height, { inversionAttempts: "attemptBoth" });
+      if (hit && hit.data) {
+        stopScan();
+        scanned(hit.data);
       }
+    } catch (e) {
+      note("Scan error: " + ((e && e.message) || e) + ". Paste the link instead.");
     }
-    state.raf = requestAnimationFrame(tick);
   }
 
   function scanned(text) {
-    stopScan();
-    var link = parseLink(text);
     setMode("code");
     $("manual").hidden = false;
     $("manualToggle").hidden = true;
     $("secret").value = text;
-    if (link && link.base) $("base").value = link.base.replace(/\/$/, "");
-    if (!link) { fail("That QR is not a pairing link."); return; }
+    var invite = parseInvite(text);
+    if (!invite) { fail("That QR is not a pairing code. Use the code from Pair a device."); return; }
+    if (invite.urls.length) $("base").value = invite.urls[0];
     connect(text);
   }
 
   $("scanBtn").addEventListener("click", startScan);
-  $("scanCancel").addEventListener("click", stopScan);
-  document.addEventListener("visibilitychange", function () { if (document.hidden && state.scan) stopScan(); });
+  $("scanCancel").addEventListener("click", function () { stopScan(); });
+  $("scanPaste").addEventListener("click", function () {
+    stopScan();
+    $("manual").hidden = false;
+    $("manualToggle").hidden = true;
+    $("secret").focus();
+  });
+  document.addEventListener("visibilitychange", function () { if (document.hidden && scan.stream) stopScan(); });
 
   setMode("code");
   refresh(true);

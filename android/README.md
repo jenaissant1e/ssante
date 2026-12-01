@@ -6,8 +6,14 @@ agent, the egress gateway and the limit shield stay on the machine.
 ## How it connects
 
 The desktop CLI already serves the full web UI and owns the egress stack, so the
-APK does not reimplement any of it. It redeems a pairing link for a 30 day
+APK does not reimplement any of it. It redeems a pairing code for a 30 day
 session token and hands the service origin to a WebView.
+
+The QR in **Pair a device** carries JSON, not a link: `{"code","urls"}`, exactly
+what `opencode pair --remote` prints. The app parses that, plus `/auth/connect/<code>`
+links and bare codes. When a payload carries several addresses they are redeemed
+in parallel and the first that answers wins, because the code is single use and
+the LAN address is useless off-LAN.
 
 ```
 phone                                desktop service
@@ -72,10 +78,10 @@ Uses the SDK build tools directly. Needs JDK 17, build-tools 34, platform 35.
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build-apk.ps1
 ```
 
-Output: `dist/IVY-INF-android-1.2.0.apk`, signed with `keystore/ivy-sideload.jks`
+Output: `dist/IVY-INF-android-1.2.1.apk`, signed with `keystore/ivy-sideload.jks`
 (generated on first run). Flags: `-SdkRoot`, `-VersionName`, `-VersionCode`, `-Output`.
 
-The signed build is attached to the `android-1.2.0` release.
+The signed build is attached to the `android-1.2.1` release.
 
 ### Android Studio
 
@@ -87,6 +93,7 @@ dependencies.
 ```
 app/src/main/java/rocks/iii/ivy/
   MainActivity.java    WebView shell, bridge, camera permission, file picker
+  Invite.java          pairing payload: {"code","urls"} JSON, links, bare codes
   AssetServer.java     loopback server for the setup UI, fixed path list
   ServerStore.java     saved servers, per-server tokens, current index
   ServerLink.java      normalize, pairing-link parse, pair, info, cookie
@@ -104,7 +111,9 @@ assets with backslashes, which `AssetManager` cannot open.
 - **Launch** opens the active server; **back** from the web root returns to the
   server list, a second back leaves the app.
 - **401** on the main frame drops the token, clears cookies and reopens setup.
-- **QR** — camera preview, jsQR on every frame, auto-connect on a hit.
+- **QR** — camera preview, jsQR on every frame, auto-connect on a hit. The
+  decoder loop starts on `loadedmetadata` rather than on `video.play()`, because
+  a WebView can leave that promise pending with the preview already live.
 - **File uploads** in the composer open the system picker, multiple files.
 - **Cookies** last 30 days and are flushed on pause.
 

@@ -56,8 +56,16 @@ final class AssetServer implements Closeable {
 
     private void loop() {
         while (running) {
-            try (Socket client = socket.accept()) {
-                handle(client);
+            try {
+                final Socket client = socket.accept();
+                Thread worker = new Thread(() -> {
+                    try (Socket open = client) {
+                        handle(open);
+                    } catch (IOException ignored) {
+                    }
+                }, "ivy-asset");
+                worker.setDaemon(true);
+                worker.start();
             } catch (IOException e) {
                 if (!running) return;
             }

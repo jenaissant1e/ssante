@@ -13,21 +13,59 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /** Server pairing and session handling for the mobile shell. */
 final class ServerLink {
 
     static final class Pairing {
+        final String base;
         final String token;
         final String error;
+        /** The server answered 401: the code is spent, so no other address is worth trying. */
+        final boolean spent;
 
-        Pairing(String token, String error) {
+        private Pairing(String base, String token, String error, boolean spent) {
+            this.base = base;
             this.token = token;
             this.error = error;
+            this.spent = spent;
         }
 
-        static Pairing fail(String message) {
-            return new Pairing(null, message);
+        static Pairing ok(String base, String token) {
+            return new Pairing(base, token, null, false);
+        }
+
+        static Pairing fail(String base, String message) {
+            return new Pairing(base, null, message, false);
+        }
+
+        static Pairing spent(String base) {
+            return new Pairing(base, null, "That pairing code is expired or already used. Open Pair a device again.", true);
+        }
+    }
+
+    static final class Info {
+        final String error;
+        final String version;
+        final String hostname;
+
+        Info(String error, String version, String hostname) {
+            this.error = error;
+            this.version = version;
+            this.hostname = hostname;
+        }
+
+        static Info fail(String message) {
+            return new Info(message, null, null);
         }
     }
 
@@ -53,32 +91,15 @@ final class ServerLink {
         }
     }
 
-    static final class Link {
-        final String base;
-        final String code;
-
-        Link(String base, String code) {
-            this.base = base;
-            this.code = code;
+    /** Normalized, de-duplicated, order preserved. */
+    static List<String> targets(List<String> raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null) return out;
+        for (String value : raw) {
+            String base = normalize(value);
+            if (base != null && !out.contains(base)) out.add(base);
         }
-    }
-
-    /** Accepts a full pairing link from `opencode pair`, or a bare code. */
-    static Link link(String raw) {
-        if (raw == null) return null;
-        String value = raw.trim();
-        int at = value.indexOf("/auth/connect/");
-        if (at < 0) return null;
-        String code = value.substring(at + "/auth/connect/".length());
-        int cut = code.indexOf('?');
-        if (cut >= 0) code = code.substring(0, cut);
-        cut = code.indexOf('#');
-        if (cut >= 0) code = code.substring(0, cut);
-        code = code.trim();
-        if (code.isEmpty()) return null;
-        String prefix = value.substring(0, at);
-        String base = prefix.isEmpty() ? null : normalize(prefix);
-        return new Link(base, Uri.decode(code));
+        return out;
     }
 
     static String label(String base) {
@@ -100,58 +121,104 @@ final class ServerLink {
         }
     }
 
-    static Pairing connect(String base, String mode, String secret) {
-        String code = secret;
-        if (mode.equals("password")) {
+    /**
+     * Redeems a pairing code against every address the link carried. The code is
+     * single use, so the first success wins and the rest are abandoned; an
+     * address that cannot be reached does not stop the next one.
+     */
+    static Pairing connect(List<String> raw, String mode, String secret) {
+        List<String> bases = targets(raw);
+        if (bases.isEmpty()) return Pairing.fail(null, "That is not a valid server address.");
+
+        if ("password".equals(mode)) return withPassword(bases, secret);
+
+        String code = secret == null ? "" : secret.trim();
+        if (!Invite.validCode(code)) return Pairing.fail(null, "That pairing code does not look right. Scan the QR again.");
+        if (bases.size() == 1) return redeem(bases.get(0), code);
+
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(bases.size(), 4), runnable -> {
+            Thread thread = new Thread(runnable, "ivy-redeem");
+            thread.setDaemon(true);
+            return thread;
+        });
+        CompletionService<Pairing> done = new ExecutorCompletionService<>(pool);
+        List<Future<Pairing>> pending = new ArrayList<>();
+        for (String base : bases) pending.add(done.submit(() -> redeem(base, code)));
+
+        Pairing success = null;
+        List<Pairing> failures = new ArrayList<>();
+        try {
+            for (int i = 0; i < bases.size(); i++) {
+                Future<Pairing> finished = done.poll(22, TimeUnit.SECONDS);
+                if (finished == null) break;
+                Pairing result = finished.get();
+                if (result.token != null) {
+                    success = result;
+                    break;
+                }
+                failures.add(result);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            pool.shutdownNow();
+        }
+
+        if (success != null) return success;
+        for (Pairing failure : failures) if (failure.spent) return failure;
+        if (!failures.isEmpty()) return failures.get(0);
+        return Pairing.fail(bases.get(0), unreachable(bases.get(0)));
+    }
+
+    private static Pairing withPassword(List<String> bases, String secret) {
+        String password = secret == null ? "" : secret;
+        if (password.isEmpty()) return Pairing.fail(bases.get(0), "Enter the server password.");
+
+        Pairing last = Pairing.fail(bases.get(0), "The server did not answer.");
+        for (String base : bases) {
             HttpURLConnection post = null;
+            String code = null;
             try {
-                post = open(base + "/api/pair", "POST", secret);
+                post = open(base + "/api/pair", "POST", password);
                 post.setRequestProperty("Accept", "application/json");
-                post.setRequestProperty("Content-Length", "0");
                 int status = post.getResponseCode();
                 String body = read(post);
-                if (status == 401) return Pairing.fail("The server rejected that password.");
-                if (status < 200 || status >= 300) return Pairing.fail(message(body, "Pairing failed (" + status + ")."));
-                code = new JSONObject(body).optString("code", "");
-                if (code.isEmpty()) return Pairing.fail("The server did not return a pairing code.");
+                if (status == 401 || status == 403) {
+                    return Pairing.fail(base, "The server rejected that password.");
+                }
+                if (status >= 200 && status < 300) {
+                    code = new JSONObject(body).optString("code", "");
+                    if (code.isEmpty()) return Pairing.fail(base, "The server did not return a pairing code.");
+                } else {
+                    last = Pairing.fail(base, message(body, "Pairing failed (" + status + ")."));
+                }
             } catch (Exception e) {
-                return Pairing.fail(unreachable(base));
+                last = Pairing.fail(base, unreachable(base));
             } finally {
                 if (post != null) post.disconnect();
             }
+            if (code != null) return redeem(base, code);
         }
+        return last;
+    }
 
+    private static Pairing redeem(String base, String code) {
         HttpURLConnection get = null;
         try {
             get = open(base + "/auth/connect/" + Uri.encode(code), "GET", null);
             get.setRequestProperty("Accept", "application/json");
             int status = get.getResponseCode();
             String body = read(get);
-            if (status == 401) return Pairing.fail("That pairing code is expired or already used. Run the pairing command again.");
-            if (status < 200 || status >= 300) return Pairing.fail(message(body, "Pairing failed (" + status + ")."));
+            if (status == 401 || status == 403) return Pairing.spent(base);
+            if (status < 200 || status >= 300) {
+                return Pairing.fail(base, message(body, "Pairing failed (" + status + ")."));
+            }
             String token = new JSONObject(body).optString("token", "");
-            if (token.isEmpty()) return Pairing.fail("The server did not return a session token.");
-            return new Pairing(token, null);
+            if (token.isEmpty()) return Pairing.fail(base, "The server did not return a session token.");
+            return Pairing.ok(base, token);
         } catch (Exception e) {
-            return Pairing.fail(unreachable(base));
+            return Pairing.fail(base, unreachable(base));
         } finally {
             if (get != null) get.disconnect();
-        }
-    }
-
-    static final class Info {
-        final String error;
-        final String version;
-        final String hostname;
-
-        Info(String error, String version, String hostname) {
-            this.error = error;
-            this.version = version;
-            this.hostname = hostname;
-        }
-
-        static Info fail(String message) {
-            return new Info(message, null, null);
         }
     }
 
@@ -180,9 +247,8 @@ final class ServerLink {
             int port = uri.getPort();
             String name = port > 0 ? "opencode_session_" + port : "opencode_session";
             String value = name + "=" + token + "; Path=/; Max-Age=2592000; SameSite=Lax";
-            String url = base + "/";
             CookieManager manager = CookieManager.getInstance();
-            manager.setCookie(url, value);
+            manager.setCookie(base + "/", value);
             manager.flush();
         } catch (Exception ignored) {
         }
@@ -191,16 +257,16 @@ final class ServerLink {
     private static HttpURLConnection open(String url, String method, String password) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setRequestMethod(method);
-        c.setConnectTimeout(15000);
+        c.setConnectTimeout(9000);
         c.setReadTimeout(20000);
         c.setInstanceFollowRedirects(false);
-        c.setRequestProperty("User-Agent", "IVY-INF-Android/1.0");
+        c.setRequestProperty("User-Agent", "IVY-INF-Android/1.2");
         if (password != null) {
             String basic = Base64.encodeToString(("opencode:" + password).getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
             c.setRequestProperty("Authorization", "Basic " + basic);
         }
-        if (method.equals("POST")) c.setDoOutput(true);
-        if (c.getDoOutput()) {
+        if (method.equals("POST")) {
+            c.setDoOutput(true);
             try (OutputStream out = c.getOutputStream()) {
                 out.write(new byte[0]);
             }
@@ -233,6 +299,10 @@ final class ServerLink {
     }
 
     private static String unreachable(String base) {
-        return "Could not reach " + label(base) + ". Check the address, the Wi-Fi, and that the desktop service is running.";
+        return "Could not reach " + label(base) + ". Check the connection, and that the desktop service is running.";
+    }
+
+    static List<String> single(String base) {
+        return base == null ? Collections.<String>emptyList() : Collections.singletonList(base);
     }
 }

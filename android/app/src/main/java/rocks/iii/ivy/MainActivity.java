@@ -26,6 +26,9 @@ import android.widget.FrameLayout;
 
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * IVY INF mobile shell.
  *
@@ -43,7 +46,7 @@ public final class MainActivity extends Activity {
     private WebView web;
     private ServerStore store;
     private AssetServer assets;
-    private String home = "file:///android_asset/web/setup.html";
+    private String home = "file:///android_asset/";
     private ValueCallback<Uri[]> pendingFiles;
     private PermissionRequest pendingCamera;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -103,13 +106,15 @@ public final class MainActivity extends Activity {
     }
 
     private void loadSetup(boolean back) {
-        if (assets != null) web.loadUrl(home + "setup.html" + (back ? "?back=1" : ""));
-        else web.loadUrl(home);
+        web.loadUrl(home + "setup.html" + (back ? "?back=1" : ""));
     }
 
     private void openWeb(String base, String token) {
-        ui.post(() -> web.loadUrl(base + "/"));
-        ui.post(() -> web.setHttpAuthUsernamePassword(ServerLink.host(base), null, "opencode", token));
+        ui.post(() -> {
+            ServerLink.applyCookie(base, token);
+            web.setHttpAuthUsernamePassword(ServerLink.host(base), null, "opencode", token);
+            web.loadUrl(base + "/");
+        });
     }
 
     private void emit(String kind, String message) {
@@ -133,43 +138,63 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void connect(String rawBase, String mode, String secret) {
-            String raw = secret == null ? "" : secret.trim();
+            final String kind = "password".equals(mode) ? "password" : "code";
+            final String raw = secret == null ? "" : secret.trim();
+            final List<String> bases = new ArrayList<>();
+
             String base = ServerLink.normalize(rawBase);
-            ServerLink.Link link = mode.equals("code") ? ServerLink.link(raw) : null;
-            if (link != null) {
-                if (link.base != null) base = ServerLink.normalize(link.base);
-                raw = link.code;
-            }
-            if (base == null) {
-                emit("error", "That is not a valid server address. Paste the pairing link, or use host:port.");
-                return;
-            }
-            if (raw.isEmpty()) {
-                emit("error", mode.equals("password") ? "Enter the server password." : "Paste the pairing link or code.");
-                return;
-            }
-            final String target = base;
-            final String credential = raw;
-            final String kind = mode;
-            emit("busy", "Pairing with " + ServerLink.label(target) + "...");
-            new Thread(() -> {
-                ServerLink.Pairing pairing = ServerLink.connect(target, kind, credential);
-                if (pairing.error != null) {
-                    emit("error", pairing.error);
+            if (base != null) bases.add(base);
+
+            if (kind.equals("password")) {
+                if (base == null) {
+                    emit("error", "Enter the server address, host:port.");
                     return;
                 }
-                ServerLink.Info info = ServerLink.info(target, pairing.token);
-                ServerStore.Entry entry = new ServerStore.Entry();
-                entry.base = target;
-                entry.token = pairing.token;
-                entry.label = ServerLink.label(target);
-                entry.version = info.version == null ? "" : info.version;
-                entry.hostname = info.hostname == null ? "" : info.hostname;
-                store.saveEntry(entry);
-                ServerLink.applyCookie(target, pairing.token);
-                emit("list", "");
-                openWeb(target, pairing.token);
-            }, "ivy-pair").start();
+                if (raw.isEmpty()) {
+                    emit("error", "Enter the server password.");
+                    return;
+                }
+                emit("busy", "Pairing with " + ServerLink.label(base) + "...");
+                new Thread(() -> pair(bases, kind, raw), "ivy-pair").start();
+                return;
+            }
+
+            Invite invite = Invite.parse(raw);
+            if (invite == null) {
+                emit("error", "That is not a pairing link or code. Scan the QR again.");
+                return;
+            }
+            for (String url : invite.urls) bases.add(url);
+
+            List<String> targets = ServerLink.targets(bases);
+            if (targets.isEmpty()) {
+                emit("error", "That code carries no server address. Enter host:port first.");
+                return;
+            }
+            emit("busy", "Pairing with " + ServerLink.label(targets.get(0)) + "...");
+            final String code = invite.code;
+            new Thread(() -> pair(bases, kind, code), "ivy-pair").start();
+        }
+
+        /** Runs on a worker thread: a pairing race must not block the UI. */
+        private void pair(List<String> bases, String kind, String secret) {
+            ServerLink.Pairing pairing = ServerLink.connect(bases, kind, secret);
+            if (pairing.error != null) {
+                emit("error", pairing.error);
+                return;
+            }
+            String target = pairing.base;
+            ServerLink.Info info = ServerLink.info(target, pairing.token);
+            ServerStore.Entry entry = new ServerStore.Entry();
+            entry.base = target;
+            entry.token = pairing.token;
+            entry.label = ServerLink.label(target);
+            entry.version = info.version == null ? "" : info.version;
+            entry.hostname = info.hostname == null ? "" : info.hostname;
+            store.saveEntry(entry);
+            ServerLink.applyCookie(target, pairing.token);
+            emit("list", "");
+            openWeb(target, pairing.token);
         }
 
         @JavascriptInterface
