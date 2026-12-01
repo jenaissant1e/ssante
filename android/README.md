@@ -6,45 +6,61 @@ agent, the egress gateway and the limit shield stay on the machine.
 ## How it connects
 
 The desktop CLI already serves the full web UI and owns the egress stack, so the
-APK does not reimplement any of it. It redeems a pairing code for a 30 day
+APK does not reimplement any of it. It redeems a pairing link for a 30 day
 session token and hands the service origin to a WebView.
 
 ```
-phone                          desktop service
-  |  POST /api/pair               (password mode only)
-  |  GET  /auth/connect/<code>    -> { token }
-  |  cookie opencode_session_<port>=<token>
-  |  GET  /                        full app, same origin
+phone                                desktop service
+  |  POST /api/pair                     (password mode only)
+  |  GET  /auth/connect/<code>          -> { token }
+  |  GET  /api/info                     -> version, hostname
+  |  cookie opencode_session[_port]     = <token>
+  |  GET  /                              full app, same origin, real sessions
 ```
 
 Token, cookie and Basic auth all use the server's own session format. Rotating
 the server password revokes every paired device.
 
+## Setup screen and the camera
+
+The setup UI is not loaded from `file://`. `AssetServer` serves it from
+`http://127.0.0.1:<ephemeral>` inside the app:
+
+- localhost is a secure context, which `getUserMedia` requires; `file://` is not
+  a reliable camera origin inside a WebView;
+- the bind is loopback only, the path list is fixed to the four assets, and
+  nothing outside the APK is reachable;
+- the same origin can reach nothing else, because pairing and API traffic go
+  through the native bridge, not page fetches.
+
+`WebChromeClient.onPermissionRequest` grants `VIDEO_CAPTURE` only after
+`CAMERA` is granted at runtime. The camera stream stops when the sheet closes,
+when the page hides, or on cancel.
+
 ## Pair
 
-On the desktop:
+Desktop: **Settings → Pairing → Pair a device**, or `opencode pair`. The dialog
+shows a QR and a copy link, both valid for five minutes and single use.
 
-```powershell
-opencode pair
-```
+Phone: **Scan the pairing QR**, or paste the link, or use the server password.
 
-Paste the printed link (or just its code) into the app within five minutes. It is single use.
+A pairing link carries its own origin, including the remote tunnel
+(`https://…opentunnel.xyz`), and overrides the Server field. That is the path
+that works when the phone is not on the same network.
 
-The same link is shown as a QR in **Settings → Pairing → Pair a device**. Tap
-**Scan QR with camera** on the setup screen and point the phone at it. The app
-decodes the QR itself with jsQR, so no Play Services and no scanner app are
-involved. Camera permission is requested on first use.
+Same network alternatives:
 
-A pairing link carries its own origin, including the remote tunnel address, and
-overrides whatever is in the Server field.
+- **Wi-Fi** — `opencode serve --hostname 0.0.0.0 --port 4096`, connect to `<pc-ip>:4096`.
+- **USB** — `adb reverse tcp:4096 tcp:4096`, connect to `127.0.0.1:4096`.
 
-The phone must be able to reach the service:
+## Saved servers
 
-- **Same Wi-Fi** — start it on the LAN: `opencode serve --hostname 0.0.0.0 --port 4096`, then connect to `<pc-ip>:4096`.
-- **USB** — `adb reverse tcp:4096 tcp:4096`, then connect to `127.0.0.1:4096`.
+`ServerStore` keeps a list, each entry with its own token, version and hostname:
 
-Password mode skips the code: the app calls `POST /api/pair` with the server
-password, then redeems the code it returns.
+- the active server opens on launch;
+- **Open** re-checks the session before loading;
+- a 401 drops that server's token and says so, the entry stays for re-pairing;
+- **×** removes after a second tap; **Forget** clears everything and the cookies.
 
 ## Build
 
@@ -56,10 +72,10 @@ Uses the SDK build tools directly. Needs JDK 17, build-tools 34, platform 35.
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build-apk.ps1
 ```
 
-Output: `dist/IVY-INF-android-1.1.0.apk`, signed with `keystore/ivy-sideload.jks`
+Output: `dist/IVY-INF-android-1.2.0.apk`, signed with `keystore/ivy-sideload.jks`
 (generated on first run). Flags: `-SdkRoot`, `-VersionName`, `-VersionCode`, `-Output`.
 
-The signed build is attached to the `android-1.1.0` release.
+The signed build is attached to the `android-1.2.0` release.
 
 ### Android Studio
 
@@ -70,26 +86,31 @@ dependencies.
 
 ```
 app/src/main/java/rocks/iii/ivy/
-  MainActivity.java    WebView shell, bridge, file picker, back handling
-  ServerLink.java      normalize, pair, verify, cookie
+  MainActivity.java    WebView shell, bridge, camera permission, file picker
+  AssetServer.java     loopback server for the setup UI, fixed path list
+  ServerStore.java     saved servers, per-server tokens, current index
+  ServerLink.java      normalize, pairing-link parse, pair, info, cookie
 app/src/main/assets/
-  setup.html           pairing screen
+  setup.html           saved servers, scanner, manual pairing
   logo.png
+  jsqr.min.js          QR decoder (Apache-2.0)
 ```
+
+Assets sit at the asset root on purpose: aapt2 on Windows writes subdirectory
+assets with backslashes, which `AssetManager` cannot open.
 
 ## Behaviour
 
-- **Back** at the web root returns to the server card, not to the launcher.
-- **401** on the main frame clears the token and reopens setup.
-- **QR** — camera preview, jsQR decode on every frame, auto-connect on a hit, camera released when the sheet closes.
-- **File uploads** in the composer open the system picker, multiple files allowed.
-- **Long sessions** keep the cookie for 30 days; the app flushes cookies on pause.
+- **Launch** opens the active server; **back** from the web root returns to the
+  server list, a second back leaves the app.
+- **401** on the main frame drops the token, clears cookies and reopens setup.
+- **QR** — camera preview, jsQR on every frame, auto-connect on a hit.
+- **File uploads** in the composer open the system picker, multiple files.
+- **Cookies** last 30 days and are flushed on pause.
 
 ## Limits
 
 - The app does not run the agent on the phone. The service must be reachable.
-- Cleartext HTTP is enabled for LAN use. Use a tunnel or HTTPS listener off-LAN.
-- The APK is signed with a local sideload key; builds from another key need an
-  uninstall first.
-- QR scanning needs a camera; the permission can be denied and the link pasted
-  instead.
+- Cleartext HTTP is allowed for LAN use; use the tunnel or HTTPS off-LAN.
+- The APK is signed with a local sideload key; another key needs an uninstall.
+- Camera can be denied; the link still pastes.

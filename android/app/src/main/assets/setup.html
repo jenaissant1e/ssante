@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0b0b">
 <title>IVY INF</title>
 <style>
   :root {
-    --bg: #0b0b0b; --card: #131313; --line: #242424; --text: #ececec;
-    --muted: #8b8b8b; --accent: #ff6a00; --accent-dim: #ff6a0022; --danger: #ff4d4d;
+    --bg: #0b0b0b; --card: #131313; --raised: #171717; --line: #242424; --text: #ececec;
+    --muted: #8b8b8b; --faint: #5f5f5f; --accent: #ff6a00; --accent-dim: #ff6a0022; --danger: #ff5c5c;
     --radius: 14px;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -16,72 +17,86 @@
   body {
     background: var(--bg); color: var(--text);
     font: 15px/1.55 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-    padding: calc(28px + env(safe-area-inset-top)) 22px calc(24px + env(safe-area-inset-bottom));
-    display: flex; justify-content: center; align-items: center; min-height: 100vh;
+    padding: calc(26px + env(safe-area-inset-top)) 20px calc(22px + env(safe-area-inset-bottom));
+    display: flex; justify-content: center; min-height: 100vh;
   }
   .wrap { width: 100%; max-width: 26rem; }
-  header { margin-bottom: 26px; }
-  .mark { display: block; width: 104px; height: auto; }
-  .kicker { display: block; margin-top: 7px; font-size: 10.5px; letter-spacing: .22em; text-transform: uppercase; color: var(--muted); }
 
-  .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
-  .panel + .panel { margin-top: 14px; }
-  label.field { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
-  input {
-    width: 100%; height: 48px; padding: 0 14px; border-radius: 11px;
-    border: 1px solid var(--line); background: #0e0e0e; color: var(--text);
-    font: inherit; font-variant-numeric: tabular-nums; outline: none;
-  }
-  input::placeholder { color: #5a5a5a; }
-  input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
-  .gap { height: 14px; }
+  header { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 24px; }
+  .mark { display: block; width: 96px; height: auto; }
+  .kicker { font-size: 10.5px; letter-spacing: .22em; text-transform: uppercase; color: var(--muted); padding-bottom: 3px; }
 
-  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: #0e0e0e; border: 1px solid var(--line);
-         border-radius: 11px; padding: 4px; margin-bottom: 14px; }
-  .seg button {
-    height: 38px; border: 0; border-radius: 8px; background: none; color: var(--muted);
-    font: inherit; font-size: 13px; letter-spacing: .02em;
-  }
-  .seg button.on { background: #1d1d1d; color: var(--text); }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+  .panel + .panel { margin-top: 12px; }
+  .head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
+  .head span:first-child { font-size: 11px; letter-spacing: .15em; text-transform: uppercase; color: var(--muted); }
+  .head .count { font-size: 11px; color: var(--faint); }
+
+  .list { display: flex; flex-direction: column; gap: 8px; }
+  .card { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border: 1px solid var(--line);
+          border-radius: 12px; background: #0f0f0f; }
+  .card.active { border-color: #3a2413; background: #141008; }
+  .card-meta { flex: 1; min-width: 0; }
+  .card-meta b { display: block; font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-meta span { display: block; font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .open { height: 34px; padding: 0 14px; border-radius: 9px; border: 1px solid #3a2413; background: #1c1209;
+                color: var(--accent); font: inherit; font-size: 12.5px; }
+  .card .open:disabled { opacity: .45; }
+  .card .remove { width: 34px; height: 34px; padding: 0; border-radius: 9px; border: 1px solid var(--line);
+                  background: none; color: var(--faint); font: inherit; font-size: 13px; }
+  .card .remove.armed { color: var(--danger); border-color: #3a1c1c; width: auto; padding: 0 10px; font-size: 12px; }
 
   button.primary {
-    width: 100%; height: 50px; margin-top: 16px; border: 0; border-radius: 12px;
-    background: var(--accent); color: #121212; font: 600 15px/1 inherit; letter-spacing: .02em;
+    width: 100%; height: 50px; border: 0; border-radius: 12px;
+    background: var(--accent); color: #121212; font: 600 15px/1 inherit; letter-spacing: .01em;
   }
-  button.primary:disabled { opacity: .55; }
-  button.primary:active:not(:disabled) { transform: translateY(1px); }
-  .ghost {
-    flex: 1; height: 44px; border: 1px solid var(--line); border-radius: 11px;
-    background: none; color: var(--muted); font: inherit; font-size: 13px;
-  }
-  .ghost.wide { width: 100%; margin-top: 10px; }
-  .ghost.danger { color: var(--danger); border-color: #2a1a1a; }
-  .row { display: flex; gap: 10px; margin-top: 10px; }
+  button.primary:disabled { opacity: .5; }
+  .ghost { width: 100%; height: 44px; margin-top: 10px; border: 1px solid var(--line); border-radius: 11px;
+           background: none; color: var(--muted); font: inherit; font-size: 13px; }
+  .ghost:disabled { opacity: .5; }
 
-  .err { color: #ff8a8a; font-size: 13px; margin: 12px 0 0; min-height: 0; }
-  .hint { color: var(--muted); font-size: 12.5px; margin: 14px 0 0; }
-  .hint code { color: var(--accent); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
-  details { margin-top: 12px; color: var(--muted); font-size: 12.5px; }
+  .hintline { margin: 10px 0 0; font-size: 12px; color: var(--faint); text-align: center; }
+
+  label.field { display: flex; justify-content: space-between; font-size: 10.5px; letter-spacing: .14em;
+                text-transform: uppercase; color: var(--muted); margin: 16px 0 7px; }
+  label.field em { font-style: normal; letter-spacing: .04em; text-transform: none; color: var(--faint); }
+  input {
+    width: 100%; height: 46px; padding: 0 13px; border-radius: 11px;
+    border: 1px solid var(--line); background: #0e0e0e; color: var(--text);
+    font: inherit; font-size: 14px; outline: none;
+  }
+  input::placeholder { color: #555; }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: #0e0e0e; border: 1px solid var(--line);
+         border-radius: 11px; padding: 4px; margin-top: 14px; }
+  .seg button { height: 36px; border: 0; border-radius: 8px; background: none; color: var(--muted);
+                font: inherit; font-size: 12.5px; }
+  .seg button.on { background: #1d1d1d; color: var(--text); }
+
+  #connect { margin-top: 14px; }
+
+  .status { margin: 12px 0 0; font-size: 12.5px; color: var(--muted); min-height: 0; }
+  .err { margin: 8px 0 0; font-size: 12.5px; color: #ff8f8f; min-height: 0; }
+
+  details { margin-top: 14px; color: var(--muted); font-size: 12.5px; }
   summary { cursor: pointer; color: var(--text); font-size: 12.5px; }
   details p { margin: 8px 0 0; }
-  details code { color: var(--accent); font-family: ui-monospace, Menlo, Consolas, monospace; }
+  details code { color: var(--accent); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; }
 
-  .server { display: flex; align-items: center; gap: 12px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); flex: none; }
-  .server .meta { min-width: 0; }
-  .server .meta span { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-  .server .meta b { display: block; font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-  footer { margin-top: 22px; text-align: center; color: #5f5f5f; font-size: 11.5px; line-height: 1.7; }
+  footer { margin-top: 18px; text-align: center; color: var(--faint); font-size: 11px; line-height: 1.7; }
 
   .scanner { position: fixed; inset: 0; z-index: 30; background: #000; display: flex; align-items: center; justify-content: center; }
   .scanner video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  .scan-frame { width: min(70vw, 290px); aspect-ratio: 1 / 1; border: 2px solid var(--accent); border-radius: 20px;
-                box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .58); }
-  .scan-bar { position: absolute; left: 0; right: 0; bottom: calc(26px + env(safe-area-inset-bottom)); padding: 0 24px;
-              text-align: center; }
+  .scan-frame { position: relative; width: min(68vw, 280px); aspect-ratio: 1 / 1; border: 2px solid var(--accent);
+                border-radius: 22px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .6); overflow: hidden; }
+  .scan-frame:after { content: ""; position: absolute; left: 8%; right: 8%; top: 6%; height: 2px;
+                      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+                      animation: sweep 2.2s ease-in-out infinite; }
+  @keyframes sweep { 0%, 100% { top: 6%; opacity: .25; } 50% { top: 92%; opacity: 1; } }
+  .scan-bar { position: absolute; left: 0; right: 0; bottom: calc(24px + env(safe-area-inset-bottom)); padding: 0 24px; text-align: center; }
   .scan-bar p { color: #cfcfcf; font-size: 13px; margin: 0 0 12px; text-shadow: 0 1px 6px #000; }
-  .scan-bar .ghost { width: 100%; max-width: 26rem; background: #000a; }
+  .scan-bar .ghost { max-width: 26rem; margin: 0 auto; background: #000a; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -92,46 +107,41 @@
     <span class="kicker">mobile client</span>
   </header>
 
-  <section id="ready" class="panel" hidden>
-    <div class="server">
-      <i class="dot"></i>
-      <div class="meta"><span>Paired</span><b id="host">&mdash;</b></div>
-    </div>
-    <button id="open" class="primary">Open</button>
-    <div class="row">
-      <button id="change" class="ghost">Change server</button>
-      <button id="forget" class="ghost danger">Forget</button>
-    </div>
-    <p id="readyErr" class="err"></p>
+  <section id="saved" class="panel" hidden>
+    <div class="head"><span>Servers</span><span class="count" id="count"></span></div>
+    <div class="list" id="list"></div>
   </section>
 
-  <section id="setup" class="panel" hidden>
-    <label class="field" for="base">Server</label>
-    <input id="base" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="host:port or paste a pairing link">
+  <section class="panel">
+    <div class="head"><span>Add a server</span><span class="count" id="pairNote"></span></div>
+    <button id="scanBtn" class="primary" type="button">Scan the pairing QR</button>
+    <p class="hintline">Desktop: Settings &rarr; Pairing &rarr; Pair a device</p>
+    <button id="manualToggle" class="ghost" type="button">Enter a link or password</button>
 
-    <div class="gap"></div>
-    <div class="seg" id="seg">
-      <button data-mode="code" class="on">Pairing link</button>
-      <button data-mode="password">Password</button>
+    <div id="manual" hidden>
+      <label class="field" for="base">Server <em>optional with a link</em></label>
+      <input id="base" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="host:port">
+      <div class="seg" id="seg">
+        <button type="button" data-mode="code" class="on">Pairing link</button>
+        <button type="button" data-mode="password">Password</button>
+      </div>
+      <label class="field" for="secret" id="secretLabel">Pairing link or code</label>
+      <input id="secret" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="paste the link from Pair a device">
+      <button id="connect" class="primary" type="button">Connect</button>
     </div>
 
-    <label class="field" for="secret" id="secretLabel">Pairing link or code</label>
-    <input id="secret" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="paste the link from opencode pair">
-    <button id="scanBtn" class="ghost wide" type="button">Scan QR with camera</button>
-
-    <button id="connect" class="primary">Connect</button>
+    <p class="status" id="status"></p>
     <p class="err" id="err"></p>
 
     <details>
-      <summary>Where do I get the code?</summary>
-      <p>In the desktop app open <b>Settings &rarr; Pairing &rarr; Pair a device</b>, or run <code>opencode pair</code>. It prints a single-use link valid for five minutes, and the same link as a QR.</p>
-      <p>Paste the link whole or scan it. The link carries its own server address, including the remote tunnel, so the Server field is optional.</p>
-      <p>For a LAN address the phone must reach the service: <code>--hostname 0.0.0.0</code>, or USB with <code>adb reverse tcp:4096 tcp:4096</code>.</p>
+      <summary>Connection help</summary>
+      <p>The QR and the copied link carry the server address, including the remote tunnel. Scan or paste and the address fields take care of themselves.</p>
+      <p>Over Wi-Fi the service must listen on the LAN: <code>opencode serve --hostname 0.0.0.0 --port 4096</code>. Over USB: <code>adb reverse tcp:4096 tcp:4096</code>, then <code>127.0.0.1:4096</code>.</p>
+      <p>Password mode signs in with the server password and mints its own pairing code.</p>
     </details>
-    <p class="hint">Chat, egress and the limit shield all run on the desktop. This device is the window.</p>
   </section>
 
-  <footer>session lasts 30 days<br>revoked when the server password rotates</footer>
+  <footer>sessions, egress and the limit shield run on the desktop<br>each device holds a 30 day session</footer>
 </div>
 
 <div id="scanner" class="scanner" hidden>
@@ -145,152 +155,217 @@
 
 <script src="jsqr.min.js"></script>
 <script>
-  const $ = (id) => document.getElementById(id);
-  const state = { mode: "code", busy: false, scan: null, raf: 0 };
-  const back = new URLSearchParams(location.search).has("back");
+  var $ = function (id) { return document.getElementById(id); };
+  var back = new URLSearchParams(location.search).has("back");
+  var state = { busy: false, mode: "code", data: { current: -1, items: [] }, scan: null, raf: 0, opened: false, arm: -1, armTimer: 0 };
 
-  function show(which) {
-    $("ready").hidden = which !== "ready";
-    $("setup").hidden = which !== "setup";
+  function servers() {
+    try { return JSON.parse(IvyNative.servers()); } catch (e) { return { current: -1, items: [] }; }
   }
 
-  function render() {
-    let s = { configured: false };
-    try { s = JSON.parse(IvyNative.state()); } catch (e) {}
-    if (s.configured) {
-      $("host").textContent = s.label || s.base;
-      $("base").value = s.base;
-      show("ready");
-      if (!back) setTimeout(() => { if (!$("ready").hidden) openServer(); }, 350);
-    } else {
-      $("secret").value = "";
-      show("setup");
-    }
-  }
-
-  function openServer() {
-    if (state.busy) return;
-    busy(true);
-    IvyNative.open();
-  }
-
-  function busy(on) {
+  function busy(on, text) {
     state.busy = on;
+    $("scanBtn").disabled = on;
     $("connect").disabled = on;
-    $("connect").textContent = on ? "Connecting..." : "Connect";
-    $("open").disabled = on;
-    $("open").textContent = on ? "Opening..." : "Open";
+    $("status").textContent = on ? (text || "Working...") : "";
+    renderList();
   }
 
   function fail(message) {
     busy(false);
-    const target = $("ready").hidden ? $("err") : $("readyErr");
-    $("err").textContent = "";
-    $("readyErr").textContent = "";
-    target.textContent = message;
+    $("err").textContent = message || "Something went wrong.";
   }
 
+  function clearError() { $("err").textContent = ""; }
+
   window.ivyEvent = function (raw) {
-    let e;
+    var e;
     try { e = JSON.parse(raw); } catch (err) { return; }
-    if (e.kind === "busy") { busy(true); $("err").textContent = ""; $("readyErr").textContent = ""; return; }
-    if (e.kind === "error") { fail(e.message || "Something went wrong."); return; }
-    if (e.kind === "state") render();
+    if (e.kind === "busy") { clearError(); busy(true, e.message); return; }
+    if (e.kind === "error") { fail(e.message); refresh(false); return; }
+    if (e.kind === "list") { refresh(false); return; }
   };
 
   function parseLink(text) {
-    const m = String(text || "").match(/^(.*?)\/auth\/connect\/([^?#]+)/);
+    var m = String(text || "").match(/^(.*?)\/auth\/connect\/([^?#]+)/);
     if (!m) return null;
     return { base: m[1] || "", code: decodeURIComponent(m[2]) };
   }
 
-  $("seg").addEventListener("click", (ev) => {
-    const b = ev.target.closest("button[data-mode]");
-    if (!b) return;
-    state.mode = b.dataset.mode;
-    [...$("seg").children].forEach((x) => x.classList.toggle("on", x === b));
-    $("secretLabel").textContent = state.mode === "code" ? "Pairing link or code" : "Server password";
-    $("secret").placeholder = state.mode === "code" ? "paste the link from opencode pair" : "opencode server password";
-    $("secret").type = state.mode === "password" ? "password" : "text";
-    $("scanBtn").hidden = state.mode !== "code";
-    $("secret").focus();
-  });
-  $("secret").type = "text";
+  function refresh(allowAuto) {
+    state.data = servers();
+    renderList();
+    var items = state.data.items || [];
+    $("saved").hidden = items.length === 0;
+    $("count").textContent = items.length ? items.length + (items.length === 1 ? " server" : " servers") : "";
+    $("manual").hidden = items.length > 0;
+    $("manualToggle").hidden = items.length === 0;
+    if (allowAuto) maybeAutoOpen();
+  }
 
-  // A pasted link overrides the server field with its own origin.
-  $("secret").addEventListener("input", () => {
-    const link = parseLink($("secret").value);
+  function renderList() {
+    var list = $("list");
+    if (!list) return;
+    list.innerHTML = "";
+    var items = state.data.items || [];
+    items.forEach(function (item, index) {
+      var card = document.createElement("div");
+      card.className = "card" + (index === state.data.current ? " active" : "");
+
+      var meta = document.createElement("div");
+      meta.className = "card-meta";
+      var name = document.createElement("b");
+      name.textContent = item.label || item.base;
+      var sub = document.createElement("span");
+      var bits = [];
+      if (item.hostname) bits.push(item.hostname);
+      if (item.version) bits.push("v" + item.version);
+      if (!item.paired) bits.push("needs pairing");
+      sub.textContent = bits.length ? bits.join(" · ") : "paired";
+      meta.appendChild(name);
+      meta.appendChild(sub);
+
+      var open = document.createElement("button");
+      open.className = "open";
+      open.type = "button";
+      open.textContent = "Open";
+      open.disabled = !item.paired || state.busy;
+      open.addEventListener("click", function () { openServer(index); });
+
+      var remove = document.createElement("button");
+      remove.className = "remove" + (state.arm === index ? " armed" : "");
+      remove.type = "button";
+      remove.textContent = state.arm === index ? "Remove" : "×";
+      remove.addEventListener("click", function () { armRemove(index); });
+
+      card.appendChild(meta);
+      card.appendChild(open);
+      card.appendChild(remove);
+      list.appendChild(card);
+    });
+  }
+
+  function armRemove(index) {
+    if (state.arm !== index) {
+      state.arm = index;
+      renderList();
+      clearTimeout(state.armTimer);
+      state.armTimer = setTimeout(function () { state.arm = -1; renderList(); }, 2600);
+      return;
+    }
+    state.arm = -1;
+    clearTimeout(state.armTimer);
+    IvyNative.remove(index);
+    busy(false);
+  }
+
+  function openServer(index) {
+    if (state.busy) return;
+    clearError();
+    busy(true, "Opening...");
+    IvyNative.open(index);
+  }
+
+  function maybeAutoOpen() {
+    if (back || state.opened) return;
+    var items = state.data.items || [];
+    if (!items.length) return;
+    var index = state.data.current >= 0 ? state.data.current : 0;
+    if (!items[index] || !items[index].paired) return;
+    state.opened = true;
+    setTimeout(function () { if (!state.busy) openServer(index); }, 450);
+  }
+
+  function setMode(mode) {
+    state.mode = mode;
+    Array.prototype.forEach.call($("seg").children, function (b) {
+      b.classList.toggle("on", b.getAttribute("data-mode") === mode);
+    });
+    $("secretLabel").textContent = mode === "code" ? "Pairing link or code" : "Server password";
+    $("secret").type = mode === "password" ? "password" : "text";
+    $("secret").placeholder = mode === "code" ? "paste the link from Pair a device" : "server password";
+  }
+
+  $("seg").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-mode]");
+    if (b) setMode(b.getAttribute("data-mode"));
+  });
+
+  $("secret").addEventListener("input", function () {
+    var link = parseLink($("secret").value);
     if (link && link.base) $("base").value = link.base.replace(/\/$/, "");
   });
 
-  $("connect").addEventListener("click", () => {
-    if (state.busy) return;
-    const base = $("base").value.trim();
-    const secret = $("secret").value.trim();
-    $("err").textContent = "";
-    if (!base && !parseLink(secret)) { $("err").textContent = "Enter the server address, or paste a pairing link."; return; }
-    if (!secret) { $("err").textContent = state.mode === "code" ? "Paste the pairing link or code." : "Enter the password."; return; }
-    busy(true);
+  function connect(secretText) {
+    var secret = (secretText || $("secret").value).trim();
+    var base = $("base").value.trim();
+    clearError();
+    if (!secret) { fail(state.mode === "code" ? "Paste the pairing link or code." : "Enter the server password."); return; }
+    if (!base && !parseLink(secret)) { fail("Enter the server address, or paste a pairing link."); return; }
+    busy(true, "Pairing...");
     IvyNative.connect(base, state.mode, secret);
+  }
+
+  $("connect").addEventListener("click", function () { connect(null); });
+  $("secret").addEventListener("keydown", function (e) { if (e.key === "Enter") connect(null); });
+
+  $("manualToggle").addEventListener("click", function () {
+    $("manual").hidden = !$("manual").hidden;
+    if (!$("manual").hidden) $("base").focus();
   });
 
-  $("open").addEventListener("click", openServer);
-  $("forget").addEventListener("click", () => {
-    $("host").textContent = "—";
-    IvyNative.forget();
-    setTimeout(render, 120);
-  });
-  $("change").addEventListener("click", () => {
-    $("secret").value = "";
-    show("setup");
-    $("base").focus();
-  });
-  $("secret").addEventListener("keydown", (e) => { if (e.key === "Enter") $("connect").click(); });
-  $("base").addEventListener("keydown", (e) => { if (e.key === "Enter") $("secret").focus(); });
-
-  // ---- QR scanner ----
   function stopScan() {
     cancelAnimationFrame(state.raf);
-    if (state.scan) state.scan.getTracks().forEach((t) => t.stop());
+    if (state.scan) state.scan.getTracks().forEach(function (t) { t.stop(); });
     state.scan = null;
     $("scanner").hidden = true;
     $("cam").srcObject = null;
   }
 
-  async function startScan() {
+  function startScan() {
+    clearError();
     $("scanner").hidden = false;
     $("scanNote").textContent = "Starting camera...";
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      $("scanNote").textContent = "This device has no camera API. Paste the link instead.";
+    if (!window.isSecureContext) {
+      $("scanNote").textContent = "Camera needs a secure origin. Paste the link instead.";
       return;
     }
-    try {
-      state.scan = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: "environment" } }
-      });
-      const video = $("cam");
-      video.srcObject = state.scan;
-      await video.play();
-      $("scanNote").textContent = "Point the camera at the pairing QR.";
-      tick();
-    } catch (e) {
-      $("scanNote").textContent = "Camera unavailable: " + ((e && e.message) || "denied") + ". Paste the link instead.";
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $("scanNote").textContent = "No camera API on this WebView. Paste the link instead.";
+      return;
     }
+    navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }
+    }).then(function (stream) {
+      state.scan = stream;
+      var video = $("cam");
+      video.srcObject = stream;
+      return video.play().then(function () {
+        $("scanNote").textContent = "Point the camera at the pairing QR.";
+        tick();
+      });
+    }).catch(function (e) {
+      var name = e && e.name ? e.name : "error";
+      var text = name === "NotAllowedError" ? "Camera permission was denied. Paste the link instead."
+               : name === "NotFoundError" ? "No camera on this device. Paste the link instead."
+               : "Camera unavailable (" + name + "). Paste the link instead.";
+      $("scanNote").textContent = text;
+    });
   }
 
   function tick() {
     if (!state.scan) return;
-    const video = $("cam");
+    var video = $("cam");
     if (video.readyState === 4 && video.videoWidth) {
-      const canvas = document.createElement("canvas");
+      var canvas = document.createElement("canvas");
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      var ctx = canvas.getContext("2d", { willReadFrequently: true });
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      var frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
       if (window.jsQR) {
-        const hit = window.jsQR(frame.data, frame.width, frame.height, { inversionAttempts: "dontInvert" });
+        var hit = window.jsQR(frame.data, frame.width, frame.height, { inversionAttempts: "dontInvert" });
         if (hit && hit.data) { scanned(hit.data); return; }
       }
     }
@@ -299,25 +374,22 @@
 
   function scanned(text) {
     stopScan();
-    const link = parseLink(text);
+    var link = parseLink(text);
+    setMode("code");
+    $("manual").hidden = false;
+    $("manualToggle").hidden = true;
     $("secret").value = text;
     if (link && link.base) $("base").value = link.base.replace(/\/$/, "");
-    if (!link) {
-      $("err").textContent = "That code is not a pairing link.";
-      return;
-    }
-    $("err").textContent = "";
-    busy(true);
-    IvyNative.connect($("base").value.trim(), "code", text);
+    if (!link) { fail("That QR is not a pairing link."); return; }
+    connect(text);
   }
 
   $("scanBtn").addEventListener("click", startScan);
   $("scanCancel").addEventListener("click", stopScan);
-  document.addEventListener("visibilitychange", () => { if (document.hidden && state.scan) stopScan(); });
-  window.addEventListener("pagehide", () => { if (state.scan) stopScan(); });
+  document.addEventListener("visibilitychange", function () { if (document.hidden && state.scan) stopScan(); });
 
-  document.addEventListener("DOMContentLoaded", render);
-  if (document.readyState !== "loading") render();
+  setMode("code");
+  refresh(true);
 </script>
 </body>
 </html>

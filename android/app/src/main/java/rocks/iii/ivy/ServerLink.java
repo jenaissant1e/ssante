@@ -139,19 +139,36 @@ final class ServerLink {
         }
     }
 
-    /** Returns null when the session is good, otherwise the reason. */
-    static String verify(String base, String token) {
+    static final class Info {
+        final String error;
+        final String version;
+        final String hostname;
+
+        Info(String error, String version, String hostname) {
+            this.error = error;
+            this.version = version;
+            this.hostname = hostname;
+        }
+
+        static Info fail(String message) {
+            return new Info(message, null, null);
+        }
+    }
+
+    /** Session check plus the server identity shown on the saved-server card. */
+    static Info info(String base, String token) {
         HttpURLConnection get = null;
         try {
             get = open(base + "/api/info", "GET", token);
             get.setRequestProperty("Accept", "application/json");
             int status = get.getResponseCode();
-            read(get);
-            if (status == 401 || status == 403) return "The session expired. Pair this device again.";
-            if (status < 200 || status >= 300) return "The server answered " + status + ".";
-            return null;
+            String body = read(get);
+            if (status == 401 || status == 403) return Info.fail("The session expired. Pair this device again.");
+            if (status < 200 || status >= 300) return Info.fail("The server answered " + status + ".");
+            JSONObject json = new JSONObject(body);
+            return new Info(null, json.optString("version", ""), json.optString("hostname", ""));
         } catch (Exception e) {
-            return unreachable(base);
+            return Info.fail(unreachable(base));
         } finally {
             if (get != null) get.disconnect();
         }

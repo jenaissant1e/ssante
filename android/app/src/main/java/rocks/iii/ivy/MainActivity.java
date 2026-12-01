@@ -5,13 +5,11 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
@@ -20,6 +18,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -30,23 +29,21 @@ import org.json.JSONObject;
 /**
  * IVY INF mobile shell.
  *
- * The desktop service already serves the full web UI and owns the egress
- * gateway, so this app is a paired client: it redeems a pairing code (or the
- * server password) for a 30 day session token, stores the token as the same
- * cookie the browser flow uses, and hands the service origin to a WebView.
+ * The setup UI is served from an in-process loopback server so the WebView
+ * origin is http://127.0.0.1 — a secure context, which getUserMedia requires.
+ * Pairing runs natively, the token is stored per server, and the desktop
+ * service's own web UI opens inside the WebView with a session cookie.
  */
 public final class MainActivity extends Activity {
 
-    private static final String PREFS = "ivy";
-    private static final String KEY_BASE = "base";
-    private static final String KEY_TOKEN = "token";
-    private static final String KEY_LABEL = "label";
     private static final int FILE_PICKER = 41;
     private static final int CAMERA_ASK = 42;
     private static final String VIDEO_CAPTURE = "android.webkit.resource.VIDEO_CAPTURE";
 
     private WebView web;
-    private SharedPreferences prefs;
+    private ServerStore store;
+    private AssetServer assets;
+    private String home = "file:///android_asset/web/setup.html";
     private ValueCallback<Uri[]> pendingFiles;
     private PermissionRequest pendingCamera;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -54,7 +51,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        store = new ServerStore(this);
         getWindow().setStatusBarColor(Color.rgb(11, 11, 11));
         getWindow().setNavigationBarColor(Color.rgb(11, 11, 11));
 
@@ -69,6 +66,13 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
 
+        try {
+            assets = new AssetServer(getAssets());
+            home = assets.home();
+        } catch (Exception e) {
+            assets = null;
+        }
+
         configure(web.getSettings());
         web.addJavascriptInterface(new Bridge(), "IvyNative");
         web.setWebViewClient(new Client());
@@ -76,7 +80,7 @@ public final class MainActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled(true);
 
         if (state != null) web.restoreState(state);
-        else web.loadUrl("file:///android_asset/setup.html");
+        else loadSetup(false);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -93,102 +97,18 @@ public final class MainActivity extends Activity {
         s.setUseWideViewPort(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " IvyInf/1.0");
+        s.setUserAgentString(s.getUserAgentString() + " IvyInf/1.2");
         CookieManager cookie = CookieManager.getInstance();
         cookie.setAcceptCookie(true);
     }
 
-    private final class Bridge {
-        @JavascriptInterface
-        public String state() {
-            try {
-                JSONObject o = new JSONObject();
-                String base = prefs.getString(KEY_BASE, "");
-                o.put("configured", !base.isEmpty() && !prefs.getString(KEY_TOKEN, "").isEmpty());
-                o.put("base", base);
-                o.put("label", prefs.getString(KEY_LABEL, ""));
-                o.put("revision", "1.0.0");
-                return o.toString();
-            } catch (Exception e) {
-                return "{\"configured\":false}";
-            }
-        }
-
-        @JavascriptInterface
-        public void connect(String rawBase, String mode, String secret) {
-            String raw = secret == null ? "" : secret.trim();
-            String base = ServerLink.normalize(rawBase);
-            ServerLink.Link link = mode.equals("code") ? ServerLink.link(raw) : null;
-            if (link != null) {
-                // The pairing link carries its own origin, including the remote tunnel.
-                if (link.base != null) base = ServerLink.normalize(link.base);
-                raw = link.code;
-            }
-            if (base == null) {
-                emit("error", "That is not a valid server address. Use host:port, for example 192.168.1.20:4096.");
-                return;
-            }
-            if (raw.isEmpty()) {
-                emit("error", mode.equals("password") ? "Enter the server password." : "Paste the pairing link or code.");
-                return;
-            }
-            final String target = base;
-            final String credential = raw;
-            emit("busy", "Contacting " + ServerLink.label(target) + "...");
-            new Thread(() -> {
-                ServerLink.Pairing pairing = ServerLink.connect(target, mode, credential);
-                if (pairing.error != null) {
-                    emit("error", pairing.error);
-                    return;
-                }
-                prefs.edit()
-                        .putString(KEY_BASE, target)
-                        .putString(KEY_TOKEN, pairing.token)
-                        .putString(KEY_LABEL, ServerLink.label(target))
-                        .apply();
-                ServerLink.applyCookie(target, pairing.token);
-                openWeb(target, pairing.token);
-            }, "ivy-pair").start();
-        }
-
-        @JavascriptInterface
-        public void open() {
-            final String base = prefs.getString(KEY_BASE, "");
-            final String token = prefs.getString(KEY_TOKEN, "");
-            if (base.isEmpty() || token.isEmpty()) {
-                emit("state", "");
-                return;
-            }
-            emit("busy", "Opening " + ServerLink.label(base) + "...");
-            new Thread(() -> {
-                String error = ServerLink.verify(base, token);
-                if (error != null) {
-                    prefs.edit().remove(KEY_TOKEN).apply();
-                    emit("error", error);
-                    return;
-                }
-                ServerLink.applyCookie(base, token);
-                openWeb(base, token);
-            }, "ivy-open").start();
-        }
-
-        @JavascriptInterface
-        public void forget() {
-            prefs.edit().clear().apply();
-            ui.post(() -> {
-                CookieManager.getInstance().removeAllCookies(null);
-                CookieManager.getInstance().flush();
-                web.loadUrl("file:///android_asset/setup.html");
-            });
-        }
+    private void loadSetup(boolean back) {
+        if (assets != null) web.loadUrl(home + "setup.html" + (back ? "?back=1" : ""));
+        else web.loadUrl(home);
     }
 
     private void openWeb(String base, String token) {
-        ui.post(() -> {
-            web.setWebViewClient(new Client());
-            web.loadUrl(base + "/");
-        });
-        // Basic fallback for any surface the cookie does not cover.
+        ui.post(() -> web.loadUrl(base + "/"));
         ui.post(() -> web.setHttpAuthUsernamePassword(ServerLink.host(base), null, "opencode", token));
     }
 
@@ -197,12 +117,107 @@ public final class MainActivity extends Activity {
             try {
                 JSONObject o = new JSONObject();
                 o.put("kind", kind);
-                o.put("message", message);
+                o.put("message", message == null ? "" : message);
                 String js = "window.ivyEvent && window.ivyEvent(" + JSONObject.quote(o.toString()) + ");";
                 web.evaluateJavascript(js, null);
             } catch (Exception ignored) {
             }
         });
+    }
+
+    private final class Bridge {
+        @JavascriptInterface
+        public String servers() {
+            return store.json();
+        }
+
+        @JavascriptInterface
+        public void connect(String rawBase, String mode, String secret) {
+            String raw = secret == null ? "" : secret.trim();
+            String base = ServerLink.normalize(rawBase);
+            ServerLink.Link link = mode.equals("code") ? ServerLink.link(raw) : null;
+            if (link != null) {
+                if (link.base != null) base = ServerLink.normalize(link.base);
+                raw = link.code;
+            }
+            if (base == null) {
+                emit("error", "That is not a valid server address. Paste the pairing link, or use host:port.");
+                return;
+            }
+            if (raw.isEmpty()) {
+                emit("error", mode.equals("password") ? "Enter the server password." : "Paste the pairing link or code.");
+                return;
+            }
+            final String target = base;
+            final String credential = raw;
+            final String kind = mode;
+            emit("busy", "Pairing with " + ServerLink.label(target) + "...");
+            new Thread(() -> {
+                ServerLink.Pairing pairing = ServerLink.connect(target, kind, credential);
+                if (pairing.error != null) {
+                    emit("error", pairing.error);
+                    return;
+                }
+                ServerLink.Info info = ServerLink.info(target, pairing.token);
+                ServerStore.Entry entry = new ServerStore.Entry();
+                entry.base = target;
+                entry.token = pairing.token;
+                entry.label = ServerLink.label(target);
+                entry.version = info.version == null ? "" : info.version;
+                entry.hostname = info.hostname == null ? "" : info.hostname;
+                store.saveEntry(entry);
+                ServerLink.applyCookie(target, pairing.token);
+                emit("list", "");
+                openWeb(target, pairing.token);
+            }, "ivy-pair").start();
+        }
+
+        @JavascriptInterface
+        public void open(int index) {
+            ServerStore.State state = store.load();
+            if (index < 0 || index >= state.items.size()) {
+                emit("error", "That server is gone.");
+                return;
+            }
+            ServerStore.Entry entry = state.items.get(index);
+            if (entry.token.isEmpty()) {
+                emit("error", "This server needs pairing again. Remove it and scan a new code.");
+                return;
+            }
+            store.setCurrent(index);
+            emit("busy", "Opening " + entry.label + "...");
+            new Thread(() -> {
+                ServerLink.Info info = ServerLink.info(entry.base, entry.token);
+                if (info.error != null) {
+                    store.dropToken(entry.base);
+                    emit("list", "");
+                    emit("error", info.error);
+                    return;
+                }
+                entry.version = info.version == null ? "" : info.version;
+                entry.hostname = info.hostname == null ? "" : info.hostname;
+                store.saveEntry(entry);
+                ServerLink.applyCookie(entry.base, entry.token);
+                emit("list", "");
+                openWeb(entry.base, entry.token);
+            }, "ivy-open").start();
+        }
+
+        @JavascriptInterface
+        public void remove(int index) {
+            store.remove(index);
+            CookieManager.getInstance().removeAllCookies(null);
+            CookieManager.getInstance().flush();
+            emit("list", "");
+        }
+
+        @JavascriptInterface
+        public void clear() {
+            store.clear();
+            CookieManager.getInstance().removeAllCookies(null);
+            CookieManager.getInstance().flush();
+            emit("list", "");
+        }
     }
 
     private final class Client extends WebViewClient {
@@ -211,7 +226,6 @@ public final class MainActivity extends Activity {
             Uri uri = request.getUrl();
             String scheme = uri.getScheme() == null ? "" : uri.getScheme();
             if (scheme.equals("http") || scheme.equals("https")) return false;
-            if (scheme.equals("file") && uri.toString().startsWith("file:///android_asset/")) return false;
             if (scheme.equals("mailto") || scheme.equals("tel")) {
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, uri));
@@ -223,35 +237,31 @@ public final class MainActivity extends Activity {
         }
 
         @Override
-        public void onPageFinished(WebView view, String url) {
-            super.onPageFinished(view, url);
-            if (url != null && url.startsWith("file://")) emit("state", "");
-        }
-
-        @Override
-        public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse response) {
-            if (request.isForMainFrame() && response.getStatusCode() == 401) {
-                prefs.edit().remove(KEY_TOKEN).apply();
-                CookieManager.getInstance().removeAllCookies(null);
-                CookieManager.getInstance().flush();
-                view.loadUrl("file:///android_asset/setup.html");
-            }
+        public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+            if (!request.isForMainFrame() || response.getStatusCode() != 401) return;
+            ServerStore.Entry active = store.active();
+            if (active != null) store.dropToken(active.base);
+            CookieManager.getInstance().removeAllCookies(null);
+            CookieManager.getInstance().flush();
+            loadSetup(true);
+            emit("list", "");
+            emit("error", "The session expired. Scan a new pairing code.");
         }
 
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (!request.isForMainFrame()) return;
-            String text = String.valueOf(error.getDescription());
-            view.loadDataWithBaseURL("file:///android_asset/",
-                    errorPage(ServerLink.label(prefs.getString(KEY_BASE, "")), text),
-                    "text/html", "utf-8", null);
+            String detail = String.valueOf(error.getDescription());
+            ServerStore.Entry active = store.active();
+            String label = active == null ? "The server" : active.label;
+            view.loadDataWithBaseURL(home, errorPage(label, detail), "text/html", "utf-8", null);
         }
 
         @Override
         public void onReceivedHttpAuthRequest(WebView view, android.webkit.HttpAuthHandler handler, String host, String realm) {
-            String token = prefs.getString(KEY_TOKEN, "");
-            if (token.isEmpty()) handler.cancel();
-            else handler.proceed("opencode", token);
+            ServerStore.Entry active = store.active();
+            if (active == null || active.token.isEmpty()) handler.cancel();
+            else handler.proceed("opencode", active.token);
         }
     }
 
@@ -266,7 +276,7 @@ public final class MainActivity extends Activity {
                 + "<main><h1>IVY INF</h1><p><strong>" + escape(host) + "</strong> did not answer.</p>"
                 + "<p><code>" + escape(detail) + "</code></p>"
                 + "<p>Check that the desktop service is running and reachable on this network.</p>"
-                + "<button onclick=\"location.href='file:///android_asset/setup.html?back=1'\">Settings</button></main>";
+                + "<button onclick=\"location.href='" + home + "setup.html?back=1'\">Servers</button></main>";
     }
 
     private static String escape(String s) {
@@ -323,6 +333,7 @@ public final class MainActivity extends Activity {
                 pending.grant(new String[]{ VIDEO_CAPTURE });
             } else {
                 pending.deny();
+                emit("error", "Camera permission was denied. You can still paste the pairing link.");
             }
             return;
         }
@@ -363,16 +374,17 @@ public final class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         String url = web.getUrl();
-        if (url != null && url.startsWith("file://")) {
+        if (assets != null && assets.isHome(url)) {
             finish();
             return;
         }
         if (web.canGoBack()) web.goBack();
-        else web.loadUrl("file:///android_asset/setup.html?back=1");
+        else loadSetup(true);
     }
 
     @Override
     protected void onDestroy() {
+        if (assets != null) assets.close();
         if (web != null) {
             web.removeJavascriptInterface("IvyNative");
             web.destroy();
