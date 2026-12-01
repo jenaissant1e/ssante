@@ -1586,6 +1586,7 @@ export const dict = {
   "session.egress.vpnDialog.recheck": "Re-check",
   "session.egress.vpnDialog.dismiss": "Dismiss",
   "session.egress.mode.ipvanish": "IPVanish",
+  "session.egress.mode.psiphon": "Psiphon",
   "session.egress.mode.ivinf": "IVY INF",
   "session.egress.mode.custom": "Custom proxy",
   "session.egress.torBridges": "Use Tor bridges (Snowflake / obfs4)",

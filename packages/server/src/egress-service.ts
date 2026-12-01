@@ -1,9 +1,10 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { randomBytes } from "node:crypto"
+import { lookup } from "node:dns/promises"
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer as createHttpServer, request as httpRequest, type Server as HttpServer } from "node:http"
-import { createConnection, createServer as createNetServer, type AddressInfo } from "node:net"
+import { createConnection, createServer as createNetServer, isIP, isIPv6, type AddressInfo } from "node:net"
 import { networkInterfaces, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { promisify } from "node:util"
@@ -436,14 +437,115 @@ async function startIvyInf(signal?: AbortSignal): Promise<ManagedDaemon> {
   throw new Error("IVY INF gateway did not answer /status within 20 seconds.")
 }
 
+// Psiphon's console client needs a bootstrap config. These are the public
+// free-network values used by the open-source Psiphon clients.
+const PSIPHON_PROPAGATION_CHANNEL_ID = "FFFFFFFFFFFFFFFF"
+const PSIPHON_SPONSOR_ID = "FFFFFFFFFFFFFFFF"
+const PSIPHON_REMOTE_SERVER_LIST_URL =
+  "https://s3.amazonaws.com//psiphon/web/mjr4-p23r-puwl/server_list_compressed"
+const PSIPHON_REMOTE_SERVER_LIST_KEY =
+  "MIICIDANBgkqhkiG9w0BAQEFAAOCAg0AMIICCAKCAgEAt7Ls+/39r+T6zNW7GiVpJfzq/xvL9SBH5rIFnk0RXYEYavax3WS6HOD35eTAqn8AniOwiH+DOkvgSKF2caqk/y1dfq47Pdymtwzp9ikpB1C5OfAysXzBiwVJlCdajBKvBZDerV1cMvRzCKvKwRmvDmHgphQQ7WfXIGbRbmmk6opMBh3roE42KcotLFtqp0RRwLtcBRNtCdsrVsjiI1Lqz/lH+T61sGjSjQ3CHMuZYSQJZo/KrvzgQXpkaCTdbObxHqb6/+i1qaVOfEsvjoiyzTxJADvSytVtcTjijhPEV6XskJVHE1Zgl+7rATr/pDQkw6DPCNBS1+Y6fy7GstZALQXwEDN/qhQI9kWkHijT8ns+i1vGg00Mk/6J75arLhqcodWsdeG/M/moWgqQAnlZAGVtJI1OgeF5fsPpXu4kctOfuZlGjVZXQNW34aOzm8r8S0eVZitPlbhcPiR4gT/aSMz/wd8lZlzZYsje/Jr8u/YtlwjjreZrGRmG8KMOzukV3lLmMppXFMvl4bxv6YFEmIuTsOhbLTwFgh7KYNjodLj/LsqRVfwz31PgWQFTEPICV7GCvgVlPRxnofqKSjgTWI4mxDhBpVcATvaoBl1L/6WLbFvBsoAUBItWwctO2xalKxF5szhGm8lccoc5MZr8kfE0uxMgsxz4er68iCID+rsCAQM="
+
+async function startPsiphon(country: string | null, signal?: AbortSignal): Promise<ManagedDaemon> {
+  const resources = resolveNetworkResources()
+  const names =
+    process.platform === "win32"
+      ? ["psiphon-tunnel-core.exe", "psiphon-tunnel-core-i686.exe", "ptc.exe"]
+      : ["psiphon-tunnel-core", "ptc"]
+  const binary =
+    process.env.OPENCODE_PSIPHON_BINARY ??
+    [
+      ...(resources ? names.map((name) => join(resources, "psiphon", name)) : []),
+      ...names.map((name) => appNetworkDir("psiphon", name)),
+    ].find((path) => existsSync(path))
+  if (!binary) {
+    throw new Error(
+      `Psiphon binary not found. Run desktop network-dependencies or set OPENCODE_PSIPHON_BINARY.`,
+    )
+  }
+
+  const root = appNetworkDir("psiphon")
+  await mkdir(root, { recursive: true })
+  const dataDir = await mkdtemp(join(root, "run-"))
+  // Psiphon creates its datastore subdirectory with a single-level mkdir; the root must exist.
+  const dataRoot = join(dataDir, "data")
+  await mkdir(dataRoot, { recursive: true })
+  const httpPort = await allocatePort()
+  const socksPort = await allocatePort()
+  const configPath = join(dataDir, "psiphon.config")
+  const config = {
+    ClientPlatform: "Windows",
+    ClientVersion: "184",
+    LocalHttpProxyPort: httpPort,
+    LocalSocksProxyPort: socksPort,
+    PropagationChannelId: PSIPHON_PROPAGATION_CHANNEL_ID,
+    SponsorId: PSIPHON_SPONSOR_ID,
+    RemoteServerListUrl: PSIPHON_REMOTE_SERVER_LIST_URL,
+    RemoteServerListSignaturePublicKey: PSIPHON_REMOTE_SERVER_LIST_KEY,
+    DataRootDirectory: dataRoot,
+    EmitDiagnosticNotices: true,
+    UseIndistinguishableTLS: true,
+    EstablishTunnelTimeoutSeconds: 90,
+    ...(country ? { EgressRegion: country.toUpperCase() } : {}),
+  }
+  await writeFile(configPath, JSON.stringify(config, null, 2))
+
+  const cleanup = async () => {
+    await rm(dataDir, { recursive: true, force: true }).catch(() => undefined)
+  }
+  const child = spawn(binary, ["-config", configPath, "-formatNotices"], {
+    windowsHide: true,
+    stdio: ["ignore", "ignore", "pipe"],
+  })
+  let log = ""
+  child.stderr?.on("data", (chunk: Buffer) => {
+    log = (log + chunk.toString()).slice(-8192)
+  })
+  await new Promise<void>((resolve, reject) => {
+    child.once("spawn", resolve)
+    child.once("error", reject)
+  })
+
+  const deadline = Date.now() + 120_000
+  while (Date.now() < deadline) {
+    if (signal?.aborted || child.exitCode !== null) break
+    if (await probeHttpConnect(httpPort, 15_000)) {
+      if (signal?.aborted) break
+      return {
+        provider: "psiphon",
+        child,
+        url: `http://127.0.0.1:${httpPort}`,
+        port: httpPort,
+        dataDir,
+        cleanup,
+      }
+    }
+    await waitDelay(1_000, signal)
+  }
+  child.kill()
+  await cleanup()
+  if (signal?.aborted) throw new Error("Psiphon connection cancelled.")
+  const tail = log
+    .split(/\r?\n/)
+    .filter((line) => /error|failed|warning/i.test(line))
+    .slice(-3)
+    .join(" | ")
+  throw new Error(`Psiphon did not establish a tunnel within 120 seconds.${tail ? ` ${tail}` : ""}`)
+}
+
 function listGlobalIpv6(): Array<{ iface: string; address: string }> {
   const found: Array<{ iface: string; address: string }> = []
+  const seen = new Set<string>()
   for (const [iface, entries] of Object.entries(networkInterfaces())) {
     if (!entries) continue
     for (const entry of entries) {
-      if (entry.family !== "IPv6" || entry.internal) continue
+      const family = String(entry.family)
+      if ((family !== "IPv6" && family !== "6") || entry.internal) continue
       const lower = entry.address.toLowerCase()
-      if (lower.startsWith("fe80:") || lower.startsWith("fc") || lower.startsWith("fd") || lower === "::1") continue
+      // Global unicast only: 2000::/3. Link-local and ULA are not exits.
+      if (!/^[23]/.test(lower)) continue
+      if (seen.has(lower)) continue
+      seen.add(lower)
       found.push({ iface, address: entry.address })
     }
   }
@@ -492,17 +594,35 @@ async function startIpv6(rotateIndex: number, tryMint: boolean): Promise<Managed
     throw new Error("No global IPv6 address found on any network adapter. Enable IPv6 on Ethernet or WiFi first.")
   }
 
-  let chosen = candidates[rotateIndex % candidates.length]!
-  let minted: { iface: string; address: string } | null = null
+  // Minting a /128 inside the delegated prefix adds a source address, not a new
+  // network. It is used only when the session is elevated; the adapter's own
+  // global addresses are always in the rotation.
+  const minted: Array<{ iface: string; address: string }> = []
   if (tryMint) {
-    const fresh = await tryMintEphemeralIpv6(chosen.iface, chosen.address)
-    if (fresh) {
-      chosen = { iface: chosen.iface, address: fresh }
-      minted = chosen
+    const seed = candidates[rotateIndex % candidates.length]!
+    const fresh = await tryMintEphemeralIpv6(seed.iface, seed.address)
+    if (fresh) minted.push({ iface: seed.iface, address: fresh })
+  }
+  const addresses = [...candidates, ...minted]
+  let cursor = Math.abs(rotateIndex) % addresses.length
+  const nextAddress = () => addresses[cursor++ % addresses.length]!.address
+
+  // A destination with no AAAA record should never pay the IPv6 timeout.
+  const resolved = new Map<string, { v6: boolean; at: number }>()
+  const hasIpv6 = async (host: string): Promise<boolean> => {
+    if (isIP(host)) return isIPv6(host)
+    const hit = resolved.get(host)
+    if (hit && Date.now() - hit.at < 120_000) return hit.v6
+    let v6 = false
+    try {
+      v6 = (await lookup(host, { all: true })).some((row) => row.family === 6)
+    } catch {
+      v6 = false
     }
+    resolved.set(host, { v6, at: Date.now() })
+    return v6
   }
 
-  const localAddress = chosen.address
   const server = createHttpServer((req, res) => {
     if (!req.url) {
       res.writeHead(400)
@@ -517,26 +637,30 @@ async function startIpv6(rotateIndex: number, tryMint: boolean): Promise<Managed
       res.end()
       return
     }
-    const upstream = httpRequest(
-      {
-        hostname: target.hostname,
-        port: target.port || 80,
-        path: `${target.pathname}${target.search}`,
-        method: req.method,
-        headers: req.headers,
-        family: 6,
-        localAddress,
-      },
-      (upRes) => {
-        res.writeHead(upRes.statusCode ?? 502, upRes.headers)
-        upRes.pipe(res)
-      },
-    )
-    upstream.on("error", () => {
-      if (!res.headersSent) res.writeHead(502)
-      res.end()
-    })
-    req.pipe(upstream)
+    void (async () => {
+      const useV6 = await hasIpv6(target.hostname)
+      const localAddress = useV6 ? nextAddress() : undefined
+      const upstream = httpRequest(
+        {
+          hostname: target.hostname,
+          port: target.port || 80,
+          path: `${target.pathname}${target.search}`,
+          method: req.method,
+          headers: req.headers,
+          family: useV6 ? 6 : 4,
+          ...(localAddress ? { localAddress } : {}),
+        },
+        (upRes) => {
+          res.writeHead(upRes.statusCode ?? 502, upRes.headers)
+          upRes.pipe(res)
+        },
+      )
+      upstream.on("error", () => {
+        if (!res.headersSent) res.writeHead(502)
+        res.end()
+      })
+      req.pipe(upstream)
+    })()
   })
 
   server.on("connect", (req, clientSocket, head) => {
@@ -546,8 +670,10 @@ async function startIpv6(rotateIndex: number, tryMint: boolean): Promise<Managed
     const port = Number(lastColon > 0 ? raw.slice(lastColon + 1) : 443) || 443
 
     let established = false
-    const attach = (upstream: ReturnType<typeof createConnection>, onConnectFail?: () => void) => {
+    const attach = (upstream: ReturnType<typeof createConnection>, onFail?: () => void) => {
+      let settled = false
       upstream.once("connect", () => {
+        settled = true
         established = true
         clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n")
         if (head.length > 0) upstream.write(head)
@@ -555,12 +681,11 @@ async function startIpv6(rotateIndex: number, tryMint: boolean): Promise<Managed
         clientSocket.pipe(upstream)
       })
       upstream.once("error", () => {
+        if (settled) return
+        settled = true
         upstream.destroy()
-        if (!established && onConnectFail) {
-          onConnectFail()
-        } else if (!clientSocket.destroyed) {
-          clientSocket.destroy()
-        }
+        if (onFail && !clientSocket.destroyed) return onFail()
+        if (!clientSocket.destroyed) clientSocket.destroy()
       })
       upstream.once("close", () => {
         if (established && !clientSocket.destroyed) clientSocket.destroy()
@@ -569,12 +694,23 @@ async function startIpv6(rotateIndex: number, tryMint: boolean): Promise<Managed
       clientSocket.once("close", () => upstream.destroy())
     }
 
-    const v6 = createConnection({ host, port, family: 6, localAddress })
-    attach(v6, () => {
-      // Fall back to IPv4 if IPv6 is unreachable or the destination host has no AAAA record.
-      const v4 = createConnection({ host, port, family: 4 })
-      attach(v4)
-    })
+    void (async () => {
+      const useV6 = await hasIpv6(host)
+      if (useV6) {
+        const v6 = createConnection({ host, port, family: 6, localAddress: nextAddress() })
+        v6.setTimeout(3_500, () => v6.destroy(new Error("ipv6 connect timeout")))
+        attach(v6, () => {
+          if (clientSocket.destroyed) return
+          const v4 = createConnection({ host, port, family: 4 })
+          v4.setTimeout(12_000, () => v4.destroy(new Error("ipv4 connect timeout")))
+          attach(v4)
+        })
+      } else {
+        const v4 = createConnection({ host, port, family: 4 })
+        v4.setTimeout(12_000, () => v4.destroy(new Error("ipv4 connect timeout")))
+        attach(v4)
+      }
+    })()
   })
 
   await new Promise<void>((resolve, reject) => {
@@ -586,12 +722,14 @@ async function startIpv6(rotateIndex: number, tryMint: boolean): Promise<Managed
   return {
     provider: "ipv6",
     server,
-    cleanup: minted
+    cleanup: minted.length
       ? async () => {
-          await execute("netsh", ["interface", "ipv6", "delete", "address", minted.iface, minted.address], {
-            windowsHide: true,
-            timeout: 5_000,
-          }).catch(() => undefined)
+          for (const item of minted) {
+            await execute("netsh", ["interface", "ipv6", "delete", "address", item.iface, item.address], {
+              windowsHide: true,
+              timeout: 5_000,
+            }).catch(() => undefined)
+          }
         }
       : undefined,
     url: `http://127.0.0.1:${port}`,
@@ -670,9 +808,17 @@ async function probeExit(
   quotaState: EgressExit["quotaState"],
 ): Promise<EgressExit> {
   const started = Date.now()
+  // The probe is what the panel shows as "the IP". A pooled keep-alive connection
+  // through the rotating gateway would report the first exit forever.
+  const rotating = label === "ivinf" || label === "ipv6"
   const requestInit = (timeoutMs: number): RequestInit =>
     proxyUrl
-      ? ({ proxy: proxyUrl, signal: AbortSignal.timeout(timeoutMs) } as RequestInit)
+      ? ({
+          proxy: proxyUrl,
+          signal: AbortSignal.timeout(timeoutMs),
+          keepalive: false,
+          ...(rotating ? { headers: { connection: "close" } } : {}),
+        } as RequestInit)
       : { signal: AbortSignal.timeout(timeoutMs) }
 
   if (label === "ipv6") {
@@ -734,7 +880,7 @@ function loadPersistedEgress(): PersistedEgress | null {
     if (!existsSync(file)) return null
     const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<PersistedEgress>
     if (!parsed || typeof parsed.mode !== "string") return null
-    if (!["tor", "ipvanish", "ivinf", "ipv6", "custom"].includes(parsed.mode)) return null
+    if (!["tor", "psiphon", "ipvanish", "ivinf", "ipv6", "custom"].includes(parsed.mode)) return null
     return {
       mode: parsed.mode as EgressProvider,
       url: typeof parsed.url === "string" ? parsed.url : undefined,
@@ -769,14 +915,14 @@ export class EgressPool {
   private standbyProvider: ManagedProvider | null = null
   private autoRotate429 = true
   private lastFailover: { from: string; to: string | null; status: number; at: number } | null = null
-  private lastAutoRefreshAt = 0
+  private rotation: Promise<void> | null = null
   private pendingSelect: AbortController | null = null
   private lastCustomUrl: string | undefined
   private ipv6RotateCursor = 0
   private router = sharedEgress()
 
   constructor() {
-    this.router.setOnFailover((info) => {
+    this.router.setOnFailover(async (info) => {
       const now = Date.now()
       this.lastFailover = {
         from: info.from.label,
@@ -784,9 +930,9 @@ export class EgressPool {
         status: info.status,
         at: now,
       }
-      if (this.autoRotate429 && (info.status === 429 || info.status === 402) && !info.to && now - this.lastAutoRefreshAt > 1_500) {
-        this.lastAutoRefreshAt = now
-        void this.refresh().catch(() => undefined)
+      if (this.autoRotate429 && (info.status === 429 || info.status === 402) && !info.to) {
+        await this.rotateActive().catch(() => undefined)
+        this.router.clearQuota(info.from.url)
       }
     })
 
@@ -877,6 +1023,7 @@ export class EgressPool {
     // never drops to the direct/personal IP during refresh or restart.
     let started: ManagedDaemon
     if (provider === "tor") started = await startTor(this.torBridges, this.country, signal)
+    else if (provider === "psiphon") started = await startPsiphon(this.country, signal)
     else if (provider === "ipv6") started = await startIpv6(this.ipv6RotateCursor++, forceRestart)
     else started = await startIvyInf(signal)
 
@@ -970,27 +1117,36 @@ export class EgressPool {
     }
   }
 
+  private rotateActive(): Promise<void> {
+    if (this.rotation) return this.rotation
+    this.rotation = this.performRotate().finally(() => {
+      this.rotation = null
+    })
+    return this.rotation
+  }
+
+  private async performRotate(): Promise<void> {
+    const snap = this.router.snapshot()
+    const provider = snap.activeProvider
+    if (!provider || provider === "custom" || provider === "ipvanish") return
+    const daemon = this.daemons.get(provider)
+    if (provider === "tor" && daemon?.controlPort) {
+      const auth = daemon.cookiePath && existsSync(daemon.cookiePath) ? readFileSync(daemon.cookiePath).toString("hex") : '""'
+      await torControl([`AUTHENTICATE ${auth}`, "SIGNAL NEWNYM"], daemon.controlPort)
+      await new Promise((r) => setTimeout(r, 1_500))
+      return
+    }
+    if (provider === "ivinf" && daemon) {
+      await pokeGateway(daemon.url, "/rotate", "POST")
+      return
+    }
+    const restarted = await this.startProvider(provider, true)
+    this.router.setActive(restarted.url, provider === "ivinf" ? "custom" : "encrypted", provider)
+  }
+
   async refresh(): Promise<{ state: EgressState; exit: EgressExit; changed: boolean | null }> {
     const before = await this.ip()
-    const snap = this.router.snapshot()
-    if (snap.activeProvider && snap.activeProvider !== "custom" && snap.activeProvider !== "ipvanish") {
-      const daemon = this.daemons.get(snap.activeProvider)
-      if (snap.activeProvider === "tor" && daemon?.controlPort) {
-        const auth = daemon.cookiePath && existsSync(daemon.cookiePath) ? readFileSync(daemon.cookiePath).toString("hex") : '""'
-        await torControl([`AUTHENTICATE ${auth}`, "SIGNAL NEWNYM"], daemon.controlPort)
-        await new Promise((r) => setTimeout(r, 1_500))
-      } else if (snap.activeProvider === "ivinf" && daemon) {
-        await pokeGateway(daemon.url, "/rotate", "POST")
-        await new Promise((r) => setTimeout(r, 250))
-      } else {
-        const restarted = await this.startProvider(snap.activeProvider, true)
-        this.router.setActive(
-          restarted.url,
-          snap.activeProvider === "ivinf" ? "custom" : "encrypted",
-          snap.activeProvider,
-        )
-      }
-    }
+    await this.rotateActive()
     const after = await this.ip()
     const changed = before.ip && after.ip ? before.ip !== after.ip : null
     return { state: this.state(), exit: after, changed }
@@ -1063,7 +1219,7 @@ export class EgressPool {
     const entry = this.router.snapshot().proxies.find((p) => p.url === target || p.label === target)
     if (!entry) return this.state()
     this.router.removeProxy(entry.url)
-    if (entry.provider && entry.provider !== "custom") {
+    if (entry.provider && entry.provider !== "custom" && entry.provider !== "ipvanish") {
       const daemon = this.daemons.get(entry.provider)
       if (daemon && daemon.url === entry.url) {
         await stopChild(daemon)
@@ -1181,7 +1337,11 @@ export class EgressPool {
     }
 
     const activeProvider = this.router.snapshot().activeProvider
-    const deliberateExit = activeProvider === "ivinf" || activeProvider === "ipvanish"
+    const deliberateExit =
+      activeProvider === "ivinf" ||
+      activeProvider === "ipvanish" ||
+      activeProvider === "psiphon" ||
+      activeProvider === "tor"
     const vpnDetected = !deliberateExit && (exitIsHosting || exitIsProxy)
     const reasons: string[] = []
     if (ipv6Enabled) {
@@ -1193,11 +1353,18 @@ export class EgressPool {
     }
 
     if (deliberateExit && exitIp) {
-      const label = activeProvider === "ivinf" ? "IVY INF rotating exit" : "IPVanish SOCKS5 exit"
+      const label =
+        activeProvider === "ivinf"
+          ? "IVY INF rotating exit"
+          : activeProvider === "psiphon"
+            ? "Psiphon tunnel exit"
+            : activeProvider === "tor"
+              ? "Tor circuit exit"
+              : "IPVanish SOCKS5 exit"
       reasons.push(`${label} (${exitIp}${exitIsp ? ` \u00b7 ${exitIsp}` : ""})`)
     } else if (vpnDetected) {
       reasons.push(
-        `Outbound traffic exits through a VPN/datacenter IP (${exitIp ?? "unknown"}${exitIsp ? ` · ${exitIsp}` : ""})`,
+        `Outbound traffic exits through a VPN/datacenter IP (${exitIp ?? "unknown"}${exitIsp ? ` Â· ${exitIsp}` : ""})`,
       )
     } else if (exitIp) {
       reasons.push(`Clean residential exit (${exitIsp ?? exitIp})`)

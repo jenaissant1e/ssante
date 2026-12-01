@@ -33,8 +33,8 @@ const MODE_ALIASES: Record<string, CustomPermissionMode> = {
   yolo: "full-access",
 }
 
-const PROVIDERS = new Set(["tor", "ivinf"] as const)
-type ManagedMode = "tor" | "ivinf"
+const PROVIDERS = new Set(["tor", "psiphon", "ivinf"] as const)
+type ManagedMode = "tor" | "psiphon" | "ivinf"
 
 const COMMAND_ALIASES: Record<string, string> = {
   connect: "connect",
@@ -62,7 +62,7 @@ export function serverDefaultPermissions(): Permission.Ruleset | undefined {
 export const CUSTOM_COMMANDS: ReadonlyArray<Command.Info> = [
   Command.Info.make({
     name: "connect",
-    description: "Connect egress proxy (tor, ivinf, ipvanish, geonode, proxyscrape, direct, or proxy URL)",
+    description: "Connect egress proxy (tor, psiphon, ivinf, ipvanish, geonode, proxyscrape, direct, or proxy URL)",
   }),
   Command.Info.make({
     name: "disconnect",

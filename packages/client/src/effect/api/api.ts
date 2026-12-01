@@ -2587,18 +2587,18 @@ export type ExperimentalArtifactsDeleteOperation<E = never> = (
 ) => Effect.Effect<ExperimentalArtifactsDeleteOutput, E>
 
 export type ExperimentalEgressSelectInput = {
-  readonly mode: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom"
+  readonly mode: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom"
   readonly url?: string | undefined
   readonly bridges?: boolean | undefined
   readonly country?: string | null | undefined
-  readonly standby?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null | undefined
+  readonly standby?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null | undefined
 }
 export type ExperimentalEgressSelectOutput = {
   readonly enabled: boolean
   readonly active: string | null
   readonly activeTier: "encrypted" | "public" | "custom" | null
-  readonly activeProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
-  readonly standbyProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly activeProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly standbyProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
   readonly standbyReady: boolean
   readonly autoRotate429: boolean
   readonly lastFailover: {
@@ -2614,7 +2614,7 @@ export type ExperimentalEgressSelectOutput = {
     readonly url: string
     readonly label: string
     readonly tier: "encrypted" | "public" | "custom"
-    readonly provider?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom"
+    readonly provider?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom"
     readonly weight: number
     readonly healthy: boolean
   }>
@@ -2648,8 +2648,8 @@ export type ExperimentalEgressRefreshOutput = {
     readonly enabled: boolean
     readonly active: string | null
     readonly activeTier: "encrypted" | "public" | "custom" | null
-    readonly activeProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
-    readonly standbyProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+    readonly activeProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+    readonly standbyProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
     readonly standbyReady: boolean
     readonly autoRotate429: boolean
     readonly lastFailover: {
@@ -2665,7 +2665,7 @@ export type ExperimentalEgressRefreshOutput = {
       readonly url: string
       readonly label: string
       readonly tier: "encrypted" | "public" | "custom"
-      readonly provider?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom"
+      readonly provider?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom"
       readonly weight: number
       readonly healthy: boolean
     }>
@@ -2706,8 +2706,8 @@ export type ExperimentalEgressGetOutput = {
   readonly enabled: boolean
   readonly active: string | null
   readonly activeTier: "encrypted" | "public" | "custom" | null
-  readonly activeProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
-  readonly standbyProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly activeProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly standbyProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
   readonly standbyReady: boolean
   readonly autoRotate429: boolean
   readonly lastFailover: {
@@ -2723,7 +2723,7 @@ export type ExperimentalEgressGetOutput = {
     readonly url: string
     readonly label: string
     readonly tier: "encrypted" | "public" | "custom"
-    readonly provider?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom"
+    readonly provider?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom"
     readonly weight: number
     readonly healthy: boolean
   }>
@@ -2754,8 +2754,8 @@ export type ExperimentalEgressResetOutput = {
   readonly enabled: boolean
   readonly active: string | null
   readonly activeTier: "encrypted" | "public" | "custom" | null
-  readonly activeProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
-  readonly standbyProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly activeProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly standbyProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
   readonly standbyReady: boolean
   readonly autoRotate429: boolean
   readonly lastFailover: {
@@ -2771,7 +2771,7 @@ export type ExperimentalEgressResetOutput = {
     readonly url: string
     readonly label: string
     readonly tier: "encrypted" | "public" | "custom"
-    readonly provider?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom"
+    readonly provider?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom"
     readonly weight: number
     readonly healthy: boolean
   }>
@@ -2804,7 +2804,7 @@ export type ExperimentalEgressUpdateInput = {
   readonly maxAttempts?: number | undefined
   readonly torBridges?: boolean | undefined
   readonly country?: string | null | undefined
-  readonly standbyProvider?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null | undefined
+  readonly standbyProvider?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null | undefined
   readonly autoRotate429?: boolean | undefined
   readonly spoof?:
     | {
@@ -2819,8 +2819,8 @@ export type ExperimentalEgressUpdateOutput = {
   readonly enabled: boolean
   readonly active: string | null
   readonly activeTier: "encrypted" | "public" | "custom" | null
-  readonly activeProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
-  readonly standbyProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly activeProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly standbyProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
   readonly standbyReady: boolean
   readonly autoRotate429: boolean
   readonly lastFailover: {
@@ -2836,7 +2836,7 @@ export type ExperimentalEgressUpdateOutput = {
     readonly url: string
     readonly label: string
     readonly tier: "encrypted" | "public" | "custom"
-    readonly provider?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom"
+    readonly provider?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom"
     readonly weight: number
     readonly healthy: boolean
   }>
@@ -2870,8 +2870,8 @@ export type ExperimentalEgressProxyOutput = {
   readonly enabled: boolean
   readonly active: string | null
   readonly activeTier: "encrypted" | "public" | "custom" | null
-  readonly activeProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
-  readonly standbyProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly activeProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly standbyProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
   readonly standbyReady: boolean
   readonly autoRotate429: boolean
   readonly lastFailover: {
@@ -2887,7 +2887,7 @@ export type ExperimentalEgressProxyOutput = {
     readonly url: string
     readonly label: string
     readonly tier: "encrypted" | "public" | "custom"
-    readonly provider?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom"
+    readonly provider?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom"
     readonly weight: number
     readonly healthy: boolean
   }>
@@ -2921,8 +2921,8 @@ export type ExperimentalEgressDisconnectOutput = {
   readonly enabled: boolean
   readonly active: string | null
   readonly activeTier: "encrypted" | "public" | "custom" | null
-  readonly activeProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
-  readonly standbyProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly activeProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly standbyProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
   readonly standbyReady: boolean
   readonly autoRotate429: boolean
   readonly lastFailover: {
@@ -2938,7 +2938,7 @@ export type ExperimentalEgressDisconnectOutput = {
     readonly url: string
     readonly label: string
     readonly tier: "encrypted" | "public" | "custom"
-    readonly provider?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom"
+    readonly provider?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom"
     readonly weight: number
     readonly healthy: boolean
   }>
@@ -2975,8 +2975,8 @@ export type ExperimentalEgressPublicFeedOutput = {
   readonly enabled: boolean
   readonly active: string | null
   readonly activeTier: "encrypted" | "public" | "custom" | null
-  readonly activeProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
-  readonly standbyProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly activeProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  readonly standbyProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
   readonly standbyReady: boolean
   readonly autoRotate429: boolean
   readonly lastFailover: {
@@ -2992,7 +2992,7 @@ export type ExperimentalEgressPublicFeedOutput = {
     readonly url: string
     readonly label: string
     readonly tier: "encrypted" | "public" | "custom"
-    readonly provider?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom"
+    readonly provider?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom"
     readonly weight: number
     readonly healthy: boolean
   }>

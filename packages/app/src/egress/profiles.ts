@@ -1,7 +1,7 @@
 import { createSignal, onMount } from "solid-js"
 import type { EgressController } from "./controller"
 
-export const egressModes = ["ipv6", "tor", "ipvanish", "ivinf", "custom"] as const
+export const egressModes = ["ipv6", "tor", "psiphon", "ipvanish", "ivinf", "custom"] as const
 export type EgressMode = (typeof egressModes)[number]
 export type EgressProfile = { name: string; mode: EgressMode; url?: string; bridges?: boolean }
 
@@ -14,6 +14,7 @@ export function activeMode(activeProvider: string | null | undefined): EgressMod
   if (
     activeProvider === "ipv6" ||
     activeProvider === "tor" ||
+    activeProvider === "psiphon" ||
     activeProvider === "ipvanish" ||
     activeProvider === "ivinf"
   ) {

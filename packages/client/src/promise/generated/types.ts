@@ -363,7 +363,7 @@ export type EgressProxy = {
   url: string
   label: string
   tier: "encrypted" | "public" | "custom"
-  provider?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom"
+  provider?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom"
   weight: number
   healthy: boolean
 }
@@ -1102,8 +1102,8 @@ export type EgressState = {
   enabled: boolean
   active: string | null
   activeTier: "encrypted" | "public" | "custom" | null
-  activeProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
-  standbyProvider: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  activeProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
+  standbyProvider: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null
   standbyReady: boolean
   autoRotate429: boolean
   lastFailover: EgressFailoverEvent | null
@@ -4990,11 +4990,11 @@ export type ExperimentalArtifactsViewInput = {
 export type ExperimentalArtifactsViewOutput = globalThis.Uint8Array
 
 export type ExperimentalEgressSelectInput = {
-  readonly mode: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom"
+  readonly mode: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom"
   readonly url?: string | undefined
   readonly bridges?: boolean | undefined
   readonly country?: string | null | undefined
-  readonly standby?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null | undefined
+  readonly standby?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null | undefined
 }
 
 export type ExperimentalEgressSelectOutput = EgressState
@@ -5011,7 +5011,7 @@ export type ExperimentalEgressUpdateInput = {
   readonly maxAttempts?: number | undefined
   readonly torBridges?: boolean | undefined
   readonly country?: string | null | undefined
-  readonly standbyProvider?: "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null | undefined
+  readonly standbyProvider?: "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom" | null | undefined
   readonly autoRotate429?: boolean | undefined
   readonly spoof?:
     | {

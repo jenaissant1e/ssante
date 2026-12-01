@@ -12,7 +12,7 @@ const annotations = (identifier: string, summary: string, description: string) =
     transform: (operation) => ({ ...operation, tags: ["experimental"] }),
   })
 
-export const EgressProvider = Schema.Literals(["tor", "ipvanish", "ivinf", "ipv6", "custom"])
+export const EgressProvider = Schema.Literals(["tor", "psiphon", "ipvanish", "ivinf", "ipv6", "custom"])
 export type EgressProvider = typeof EgressProvider.Type
 
 export const EgressTier = Schema.Literals(["encrypted", "public", "custom"])

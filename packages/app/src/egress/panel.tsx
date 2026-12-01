@@ -18,8 +18,6 @@ import "./panel.css"
 
 const STANDBY_MODES = ["ipv6", "tor"] as const
 type StandbyMode = (typeof STANDBY_MODES)[number]
-const DEPRECATED_MODES = ["tor"] as const
-type DeprecatedMode = (typeof DEPRECATED_MODES)[number]
 const IPVANISH_KEY = "ivy.egress.ipvanish"
 
 function readIpvanish(): { server: string; username: string } {
@@ -73,9 +71,6 @@ export function EgressPanel(props: { controller: EgressController }) {
   })
 
   const isDirectActive = createMemo(() => !(egress.pool()?.enabled ?? false) || mode() === "ipv6")
-  const isDeprecatedMode = createMemo(() =>
-    !isDirectActive() && (DEPRECATED_MODES as readonly string[]).includes(mode()),
-  )
   const working = () => busy(egress.phase())
   const ip = createMemo(() => egress.address()?.ip ?? undefined)
   const failure = createMemo(() => errorMessage(egress.phase()))
@@ -252,43 +247,24 @@ export function EgressPanel(props: { controller: EgressController }) {
         >
           {language.t("session.egress.mode.ivinf")}
         </button>
-        <Menu gutter={6} modal={false} placement="bottom-start">
-          <Menu.Trigger
-            as="button"
-            type="button"
-            data-slot="egress-mode"
-            aria-checked={isDeprecatedMode()}
-            aria-label={language.t("session.egress.mode.deprecated")}
-            class="inline-flex items-center gap-1"
-          >
-            <span>
-              {isDeprecatedMode()
-                ? language.t(`session.egress.mode.${mode() as DeprecatedMode}`)
-                : language.t("session.egress.mode.deprecated")}
-            </span>
-            <Icon name="chevron-down" size="small" />
-          </Menu.Trigger>
-          <Menu.Portal>
-            <Menu.Content class="!min-w-0">
-              <Menu.RadioGroup
-                value={isDeprecatedMode() ? mode() : ""}
-                onChange={(value) => {
-                  if ((DEPRECATED_MODES as readonly string[]).includes(value)) {
-                    choose(value as DeprecatedMode)
-                  }
-                }}
-              >
-                <For each={DEPRECATED_MODES}>
-                  {(item) => (
-                    <Menu.RadioItem value={item} class="!gap-6" closeOnSelect>
-                      <span>{language.t(`session.egress.mode.${item}`)}</span>
-                    </Menu.RadioItem>
-                  )}
-                </For>
-              </Menu.RadioGroup>
-            </Menu.Content>
-          </Menu.Portal>
-        </Menu>
+        <button
+          type="button"
+          role="radio"
+          data-slot="egress-mode"
+          aria-checked={!isDirectActive() && mode() === "psiphon"}
+          onClick={() => choose("psiphon")}
+        >
+          {language.t("session.egress.mode.psiphon")}
+        </button>
+        <button
+          type="button"
+          role="radio"
+          data-slot="egress-mode"
+          aria-checked={!isDirectActive() && mode() === "tor"}
+          onClick={() => choose("tor")}
+        >
+          {language.t("session.egress.mode.tor")}
+        </button>
       </div>
 
       <Show when={mode() === "tor"}>

@@ -47,7 +47,6 @@ import {
   CONTINUATION_LIMIT,
   recordAttempt,
   recordRevive,
-  recoveryCount,
   resetRecovery,
   runSingleRevive,
 } from "./free-limit-recovery"

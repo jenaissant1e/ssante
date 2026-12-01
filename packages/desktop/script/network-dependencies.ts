@@ -38,7 +38,25 @@ await fetchVerified(
 )
 await $`tar -xf ${torArchive} tor data/geoip data/geoip6 docs`.cwd(root)
 
-// 2. IVY INF rotating exit gateway. Built from ivy-inf/program by build.ps1.
+// 2. Psiphon console client. It bootstraps from Psiphon's signed remote list.
+const psiphonDir = path.join(root, "psiphon")
+await mkdir(psiphonDir, { recursive: true })
+const psiphonExe = path.join(psiphonDir, "psiphon-tunnel-core.exe")
+if (!existsSync(psiphonExe)) {
+  const source = process.env.PSIPHON_BINARY
+  if (source) {
+    if (!existsSync(source)) throw new Error(`PSIPHON_BINARY does not exist: ${source}`)
+    await copyFile(source, psiphonExe)
+  } else {
+    const response = await fetch(
+      "https://raw.githubusercontent.com/Psiphon-Inc/psiphon-windows/master/src/3rdParty/psiphon-tunnel-core.exe",
+    )
+    if (!response.ok) throw new Error(`Psiphon client download failed: ${response.status}`)
+    await Bun.write(psiphonExe, await response.arrayBuffer())
+  }
+}
+
+// 3. IVY INF rotating exit gateway. Built from ivy-inf/program by build.ps1.
 const ivyinfDir = path.join(root, "ivyinf")
 await mkdir(ivyinfDir, { recursive: true })
 const ivyinfExe = path.join(ivyinfDir, "ivyinf.exe")

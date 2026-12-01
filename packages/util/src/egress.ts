@@ -5,7 +5,7 @@
 export type Fetch = (input: Request | string | URL, init?: RequestInit) => Promise<Response>
 
 export type EgressTier = "encrypted" | "public" | "custom"
-export type EgressProvider = "tor" | "ipvanish" | "ivinf" | "ipv6" | "custom"
+export type EgressProvider = "tor" | "psiphon" | "ipvanish" | "ivinf" | "ipv6" | "custom"
 export type EgressStrategy = "sticky" | "rotate" | "random"
 
 export interface EgressProxy {
@@ -123,7 +123,7 @@ export class EgressRouter {
   private totalAttempts = 0
   private totalFailures = 0
   private totalFailovers = 0
-  private onFailover?: (info: { from: EgressProxy; to?: EgressProxy; status: number }) => void
+  private onFailover?: (info: { from: EgressProxy; to?: EgressProxy; status: number }) => void | Promise<void>
   private spoof: EgressSpoofState = {
     enabled: true,
     userAgent: null,
@@ -131,8 +131,15 @@ export class EgressRouter {
     acceptLanguage: "en-US,en;q=0.9",
   }
 
-  setOnFailover(listener: ((info: { from: EgressProxy; to?: EgressProxy; status: number }) => void) | undefined) {
+  setOnFailover(listener: ((info: { from: EgressProxy; to?: EgressProxy; status: number }) => void | Promise<void>) | undefined) {
     this.onFailover = listener
+  }
+
+  clearQuota(url: string | null) {
+    if (!url) return
+    const stat = this.counters.get(url)
+    if (!stat) return
+    stat.quotaUntil = null
   }
 
   snapshot(): EgressSnapshot {
@@ -351,7 +358,10 @@ export class EgressRouter {
       for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
         const exit = this.pickExit(targetUrl.hostname, attempted)
         if (!exit) break
-        attempted.add(exit.url)
+        // A rotating gateway changes its public address on a new tunnel. Re-picking it
+        // is meaningful there; a fixed proxy that just failed is not retried.
+        const rotatingExit = exit.provider === "ivinf" || exit.provider === "ipv6"
+        if (!rotatingExit) attempted.add(exit.url)
         this.totalAttempts++
         const stat = this.counters.get(exit.url) ?? { attempts: 0, failures: 0, quotaUntil: null }
         stat.attempts++
@@ -360,10 +370,22 @@ export class EgressRouter {
         try {
           const headers = this.applySpoofHeaders(init)
           const proxyUrl = this.isolateUrl(exit, headers)
+          // A rotating provider only changes the public address on a new
+          // tunnel. Keeping the TLS connection alive would pin every request
+          // in the session to the first exit.
+          const rotating = exit.provider === "ivinf" || exit.provider === "ipv6"
+          if (rotating) {
+            try {
+              headers.set("connection", "close")
+            } catch {
+              // Some fetch implementations treat Connection as forbidden.
+            }
+          }
           const response = await base(input, {
             ...init,
             headers,
             proxy: proxyUrl,
+            ...(rotating ? { keepalive: false } : {}),
           } as RequestInit)
 
           if (!FAILOVER_STATUSES.has(response.status) || attempt === this.maxAttempts - 1) {
@@ -377,7 +399,7 @@ export class EgressRouter {
                   : Date.now() + 60_000
               stat.quotaUntil = until
               this.stickyByHost.delete(targetUrl.hostname)
-              this.onFailover?.({ from: exit, status: response.status })
+              await this.onFailover?.({ from: exit, status: response.status })
             }
             return response
           }
@@ -399,9 +421,9 @@ export class EgressRouter {
           if (next) {
             this.activeUrl = next.url
             if (next.provider) this.activeProvider = next.provider
-            this.onFailover?.({ from: exit, to: next, status: response.status })
+            await this.onFailover?.({ from: exit, to: next, status: response.status })
           } else {
-            this.onFailover?.({ from: exit, status: response.status })
+            await this.onFailover?.({ from: exit, status: response.status })
           }
         } catch (error) {
           this.stickyByHost.delete(targetUrl.hostname)
