@@ -1,0 +1,102 @@
+[
+  {
+    "url": "http://171.253.90.204:2080",
+    "exit": "42.112.14.230",
+    "country": "VN",
+    "isp": "Vietnam Internet Network Information Center",
+    "as": "AS18403 FPT Telecom Company",
+    "mobile": true,
+    "hosting": false,
+    "flagged_proxy": false
+  },
+  {
+    "url": "http://210.8.69.103:808",
+    "exit": "210.8.69.103",
+    "country": "AU",
+    "isp": "AAPT Limited",
+    "as": "AS7600 Escape.net",
+    "mobile": false,
+    "hosting": false,
+    "flagged_proxy": false
+  },
+  {
+    "url": "http://171.253.93.127:2105",
+    "exit": "171.253.91.148",
+    "country": "VN",
+    "isp": "Viettel Corporation",
+    "as": "AS7552 Viettel Group",
+    "mobile": true,
+    "hosting": false,
+    "flagged_proxy": false
+  },
+  {
+    "url": "http://116.104.52.59:2113",
+    "exit": "27.69.70.18",
+    "country": "VN",
+    "isp": "Viettel Group",
+    "as": "AS7552 Viettel Group",
+    "mobile": false,
+    "hosting": false,
+    "flagged_proxy": false
+  },
+  {
+    "url": "http://58.187.97.254:2082",
+    "exit": "116.104.52.59",
+    "country": "VN",
+    "isp": "Viettel Group",
+    "as": "AS7552 Viettel Group",
+    "mobile": false,
+    "hosting": false,
+    "flagged_proxy": false
+  },
+  {
+    "url": "http://171.253.90.204:2082",
+    "exit": "116.104.52.59",
+    "country": "VN",
+    "isp": "Viettel Group",
+    "as": "AS7552 Viettel Group",
+    "mobile": false,
+    "hosting": false,
+    "flagged_proxy": false
+  },
+  {
+    "url": "http://116.104.52.59:2080",
+    "exit": "42.112.14.230",
+    "country": "VN",
+    "isp": "Vietnam Internet Network Information Center",
+    "as": "AS18403 FPT Telecom Company",
+    "mobile": true,
+    "hosting": false,
+    "flagged_proxy": false
+  },
+  {
+    "url": "http://185.82.98.18:8080",
+    "exit": "185.82.99.62",
+    "country": "LB",
+    "isp": "NET 360 S.A.R.L",
+    "as": "AS42183 NET 360 S.A.R.L",
+    "mobile": false,
+    "hosting": false,
+    "flagged_proxy": false
+  },
+  {
+    "url": "http://49.48.96.48:8080",
+    "exit": "49.48.96.48",
+    "country": "TH",
+    "isp": "Advanced Wireless Network Company Limited",
+    "as": "AS45758 Advanced Wireless Network Company Limited",
+    "mobile": false,
+    "hosting": false,
+    "flagged_proxy": false
+  },
+  {
+    "url": "http://122.52.107.138:8082",
+    "exit": "180.191.99.20",
+    "country": "PH",
+    "isp": "Globe Telecom",
+    "as": "AS4775 Globe Telecoms",
+    "mobile": false,
+    "hosting": false,
+    "flagged_proxy": false
+  }
+]

@@ -1,0 +1,41 @@
+name: ssante-inf
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ssante-inf/program/**"
+      - ".github/workflows/ssante-inf.yml"
+  pull_request:
+    paths:
+      - "ssante-inf/program/**"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: ssante-inf/program
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Selftest
+        env:
+          PYTHONPATH: .
+        run: python -m ssanteinf.selftest
+
+      - name: Build ssanteinf.exe
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          python -m PyInstaller --clean --noconfirm ssanteinf.spec
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssanteinf-windows-x64
+          path: ssante-inf/program/dist/ssanteinf.exe
+          if-no-files-found: error
