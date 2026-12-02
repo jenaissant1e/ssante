@@ -138,88 +138,6 @@ def _exit_now(code: int = 0) -> int:
     return code
 
 
-def _instance_lock(store: "ExitStore", address: Tuple[str, int]):
-    """One gateway per config directory, enforced by an OS file lock.
-
-    The desktop app can spawn a second gateway while the first is still alive;
-    both bind under SO_REUSEADDR and then fight over the pool files.  The first
-    process writes its listen address into the lock file; a second process reads
-    it and serves as a relay, so the port the app was handed still answers.
-    """
-    base = os.path.dirname(os.path.abspath(store.file_path))
-    path = os.path.join(base, "gateway.lock")
-    live_path = os.path.join(base, "gateway.live")
-    handle = open(path, "a+b")
-    try:
-        import msvcrt
-
-        # Lock a byte past any content so the file stays readable elsewhere.
-        handle.seek(64)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-    except (OSError, ImportError):
-        handle.close()
-        live = ""
-        try:
-            with open(live_path, "rb") as reader:
-                live = reader.read(64).decode("ascii", "ignore").strip()
-        except OSError:
-            live = ""
-        return None, live or None
-    try:
-        tmp = live_path + ".tmp"
-        with open(tmp, "w", encoding="ascii") as writer:
-            writer.write(f"{address[0]}:{address[1]}")
-        os.replace(tmp, live_path)
-    except OSError:
-        pass
-    return handle, None
-
-
-def _relay(host: str, port: int, live: str) -> int:
-    """Serve the address the app asked for by forwarding to the live gateway."""
-    target_host, target_port = parse_listen(live)
-
-    class Handler(socketserver.BaseRequestHandler):
-        def handle(self) -> None:
-            try:
-                upstream = socket.create_connection((target_host, target_port), timeout=5.0)
-            except OSError:
-                return
-            client = self.request
-
-            def pump(source, sink) -> None:
-                try:
-                    while True:
-                        chunk = source.recv(65536)
-                        if not chunk:
-                            break
-                        sink.sendall(chunk)
-                except OSError:
-                    pass
-                finally:
-                    try:
-                        sink.shutdown(socket.SHUT_WR)
-                    except OSError:
-                        pass
-
-            worker = threading.Thread(target=pump, args=(client, upstream), daemon=True)
-            worker.start()
-            pump(upstream, client)
-            try:
-                upstream.close()
-            except OSError:
-                pass
-
-    class Server(socketserver.ThreadingTCPServer):
-        allow_reuse_address = True
-        daemon_threads = True
-
-    with Server((host, port), Handler) as server:
-        print(f"[ivyinf] relay {host}:{port} -> {live}")
-        server.serve_forever(poll_interval=0.25)
-    return 0
-
-
 def serve(cfg: Dict[str, object], listen_override: Optional[str], open_window: bool) -> int:
     listen = listen_override or str(cfg["listen"])
     host, port = parse_listen(listen)
@@ -231,17 +149,6 @@ def serve(cfg: Dict[str, object], listen_override: Optional[str], open_window: b
         return _exit_now(0)
 
     store = ExitStore(cfg)
-    lock, live = _instance_lock(store, (host, port))
-    if lock is None:
-        if live and live != f"{host}:{port}":
-            try:
-                live_host, live_port = parse_listen(live)
-            except ValueError:
-                live_host, live_port = "", 0
-            if live_host and _gateway_running(live_host, live_port):
-                return _relay(host, port, live)
-        print("[ivyinf] another gateway holds this config; exiting")
-        return _exit_now(0)
     pool = build_pool(cfg)
     warm = _warm_seed(store)
     if warm:

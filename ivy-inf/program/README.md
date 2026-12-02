@@ -80,6 +80,14 @@ and at least `pool_refresh_seconds` have passed since the last rebuild, it runs
 a full cycle: gather feeds, validate in parallel, rewrite the pool, seed health.
 Only one cycle runs at a time.
 
+## Concurrency
+
+The desktop app can hold more than one gateway on the same config while it
+replaces a daemon. Each process binds its own port, and the listening socket is
+exclusive, so a second process cannot steal a port. Pool writes are atomic. The
+refresh cycle is guarded across processes: one gateway rebuilds, the others
+adopt the verified batch from `proxies_rotating.json` on their next tick.
+
 ## Commands
 
 ```
@@ -100,9 +108,10 @@ python -m unittest discover -s tests -v
 ```
 
 Covers proxy parsing (including the socks4 and prose lines public feeds carry),
-pool eligibility, the recency window, cooldown return, router fallback, and the
+pool eligibility, the recency window, cooldown return, router fallback, the
 gateway API (`/healthz`, `/metrics`, `/status`) against a live in-process
-server.
+server, and the app's replacement order: a second gateway on another port stays
+up after the first one is killed.
 
 ## Build
 

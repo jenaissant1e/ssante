@@ -12,6 +12,8 @@ import io
 import json
 import os
 import socket
+import subprocess
+import sys
 import tempfile
 import time
 import threading
@@ -394,6 +396,71 @@ class WarmSeedTests(unittest.TestCase):
 
     def test_stale_batch_is_ignored(self):
         self.assertEqual(_warm_seed(self.make_store(age_seconds=7200)), [])
+
+
+class GatewayProcessTests(unittest.TestCase):
+    """The app starts a replacement before it stops the old daemon."""
+
+    def _free_port(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            return probe.getsockname()[1]
+
+    def _wait(self, port, seconds=20):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        deadline = time.time() + seconds
+        last = None
+        while time.time() < deadline:
+            try:
+                data = json.loads(opener.open(f"http://127.0.0.1:{port}/healthz", timeout=1).read())
+                if data.get("ok"):
+                    return data
+            except Exception as exc:  # noqa: BLE001 - poll until the socket is up
+                last = exc
+            time.sleep(0.2)
+        raise AssertionError(f"gateway on {port} never answered: {last}")
+
+    def test_second_gateway_survives_the_first(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        work = tempfile.mkdtemp(prefix="ivyinf-proc-")
+        config_path = os.path.join(work, "config.json")
+        pool_path = os.path.join(work, "proxies.txt")
+        with open(pool_path, "w", encoding="utf-8") as handle:
+            handle.write("# empty\n")
+        with open(config_path, "w", encoding="utf-8") as handle:
+            json.dump({"listen": "127.0.0.1:0", "proxies_file": pool_path}, handle)
+
+        ports = [self._free_port(), self._free_port()]
+        procs = []
+        try:
+            for port in ports:
+                procs.append(
+                    subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-m",
+                            "ivyinf",
+                            "gateway",
+                            "--config",
+                            config_path,
+                            "--listen",
+                            f"127.0.0.1:{port}",
+                        ],
+                        cwd=root,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                )
+            self._wait(ports[0])
+            self._wait(ports[1])
+            procs[0].terminate()
+            procs[0].wait(timeout=10)
+            time.sleep(0.5)
+            self._wait(ports[1], seconds=5)
+        finally:
+            for proc in procs:
+                if proc.poll() is None:
+                    proc.kill()
 
 
 if __name__ == "__main__":

@@ -1007,6 +1007,27 @@ class _Handler(socketserver.BaseRequestHandler):
 _refresh_lock = threading.Lock()
 
 
+def _adopt_verified(ctx: "GatewayContext") -> int:
+    """Take the batch another process just validated.
+
+    Only one gateway may rebuild the pool at a time.  The others read the
+    validator's JSON instead of repeating the sweep, so every app-spawned
+    gateway rotates over the same fresh exits.
+    """
+    base = os.path.dirname(os.path.abspath(ctx.store.file_path))
+    try:
+        with open(os.path.join(base, "proxies_rotating.json"), "r", encoding="utf-8") as handle:
+            meta = json.load(handle)
+    except (OSError, ValueError):
+        return 0
+    entries = [
+        item
+        for item in meta.get("entries") or []
+        if item.get("proxy") and item.get("egress_ip")
+    ]
+    return ctx.pool.seed(entries) if entries else 0
+
+
 def refresh_pool(ctx: "GatewayContext") -> int:
     """Run one rebuild at a time.
 
@@ -1016,10 +1037,31 @@ def refresh_pool(ctx: "GatewayContext") -> int:
     if not _refresh_lock.acquire(blocking=False):
         ctx.events.add("refresh", "refresh already running; skipped")
         return 0
+    # The in-process lock does not cover a second gateway on the same config.
+    base_dir = os.path.dirname(os.path.abspath(ctx.store.file_path))
+    guard = None
+    try:
+        guard = open(os.path.join(base_dir, "refresh.lock"), "a+b")
+        guard.seek(64)
+        import msvcrt
+
+        msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
+    except (OSError, ImportError):
+        if guard is not None:
+            guard.close()
+        _refresh_lock.release()
+        adopted = _adopt_verified(ctx)
+        ctx.events.add("refresh", f"another process is refreshing; adopted {adopted}")
+        return 0
     try:
         return _refresh_pool_locked(ctx)
     finally:
         _refresh_lock.release()
+        if guard is not None:
+            try:
+                guard.close()
+            except OSError:
+                pass
 
 
 def _refresh_pool_locked(ctx: "GatewayContext") -> int:
@@ -1122,8 +1164,13 @@ def _refresh_pool_locked(ctx: "GatewayContext") -> int:
         "# IVY INF exit pool - operator exits first, validated free exits after\n"
         "# operator\n"
     )
-    with open(ctx.store.file_path, "w", encoding="utf-8") as handle:
-        handle.write(header + "\n".join(operator) + "\n# generated\n" + "\n".join(merged) + "\n")
+    body = header + "\n".join(operator) + "\n# generated\n" + "\n".join(merged) + "\n"
+    tmp_path = ctx.store.file_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(body)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp_path, ctx.store.file_path)
 
     ctx.pool.replace(ctx.store.load())
     adopted = ctx.pool.seed(entries)
