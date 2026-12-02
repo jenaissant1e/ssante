@@ -149,7 +149,10 @@ class ProxyPool:
                 if health.checked_at is None:
                     ok = not self.probe_enabled
                 else:
-                    ok = health.alive or now >= health.dead_until
+                    # An exit that has never once answered is not worth a retry
+                    # slot, even after its cooldown expires.
+                    proven_bad = health.attempts >= 4 and health.successes == 0
+                    ok = (health.alive or now >= health.dead_until) and not proven_bad
                 if ok:
                     eligible.append(index)
             if not eligible:

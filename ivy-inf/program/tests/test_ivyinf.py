@@ -100,6 +100,20 @@ class PoolTests(unittest.TestCase):
         seen = {pool.rotate().key for _ in range(6)}
         self.assertIn(first.key, seen)
 
+    def test_never_working_exit_is_excluded(self):
+        pool, proxies = self.make_pool(3)
+        self.seed_all(pool, proxies)
+        bad = proxies[0]
+        for _ in range(4):
+            pool.report_failure(bad, "down")
+        for _proxy, health in pool.candidates():
+            health.dead_until = 0.0
+        picks = {pool.rotate().key for _ in range(9)}
+        self.assertNotIn(bad.key, picks)
+        pool._set_health(bad, alive=True, exit_ip="198.51.100.7", latency_ms=50.0)
+        picks = {pool.rotate().key for _ in range(9)}
+        self.assertIn(bad.key, picks)
+
     def test_rotate_returns_none_when_nothing_is_alive(self):
         pool, proxies = self.make_pool(3)
         self.seed_all(pool, proxies)
