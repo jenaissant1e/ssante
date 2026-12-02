@@ -373,7 +373,8 @@ class WarmSeedTests(unittest.TestCase):
     def make_store(self, age_seconds=0):
         tmp = tempfile.mkdtemp(prefix="ivyinf-warm-")
         pool_file = os.path.join(tmp, "proxies.txt")
-        open(pool_file, "w", encoding="utf-8").write("# empty\n")
+        with open(pool_file, "w", encoding="utf-8") as handle:
+            handle.write("# empty\n")
         meta = {
             "generated_at": "2026-12-02T00:00:00Z",
             "entries": [
