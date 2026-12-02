@@ -56,6 +56,13 @@ http://host:8080
 A rebuild keeps the operator block and replaces the generated block. Operator
 exits are never dropped, so a paid pool resumes working when its balance does.
 
+## Warm start
+
+On launch the gateway adopts the last validated batch from
+proxies_rotating.json when it is under an hour old, so the first request
+leaves through a live exit instead of waiting for a probe sweep. The probe
+thread still re-checks everything in the background.
+
 ## Rotation
 
 An exit is selectable only after a probe returns a real egress IP over a
@@ -77,7 +84,8 @@ Only one cycle runs at a time.
 
 ```
 python -m ivyinf gateway --listen 127.0.0.1:8899 --config config.json
-python -m ivyinf doctor --config config.json
+python -m ivyinf doctor --config config.json --listen 127.0.0.1:8899
+python -m ivyinf bench --count 12 --listen 127.0.0.1:8899
 python -m ivyinf status --config config.json
 python -m ivyinf refresh --once --config config.json
 python -m ivyinf check proxies.txt out.jsonl 200 5

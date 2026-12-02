@@ -7,19 +7,24 @@ Run from the program directory:
 
 from __future__ import annotations
 
+import http.server
 import io
 import json
 import os
+import socket
 import tempfile
+import time
 import threading
 import unittest
 import urllib.request
 
+from ivyinf.cli import _warm_seed
 from ivyinf.config import load_config
 from ivyinf.gateway import GatewayContext, GatewayServer
 from ivyinf.pool import ProxyPool
 from ivyinf.router import TunnelRouter
 from ivyinf.upstream import parse_proxy, parse_proxy_lines
+from urllib.parse import urlsplit
 
 
 class ParsingTests(unittest.TestCase):
@@ -201,6 +206,174 @@ class GatewayApiTests(unittest.TestCase):
         payload = json.loads(self.get("/status"))
         self.assertIn("refresh", payload)
         self.assertIn("exits", payload)
+
+
+class _OriginHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"origin-ok"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class _FakeHttpProxy(threading.Thread):
+    """Minimal absolute-form HTTP proxy: connect to the target and relay."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._sock.bind(("127.0.0.1", 0))
+        self._sock.listen(8)
+        self.port = self._sock.getsockname()[1]
+        self.requests = 0
+
+    def run(self):
+        while True:
+            try:
+                conn, _ = self._sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+
+    def _serve(self, conn):
+        try:
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                data += chunk
+            head = data.split(b"\r\n\r\n", 1)[0].decode("latin-1")
+            method, target, _version = head.split("\r\n", 1)[0].split(" ")
+            if method != "GET":
+                conn.close()
+                return
+            self.requests += 1
+            parts = urlsplit(target)
+            upstream = socket.create_connection((parts.hostname, parts.port or 80), timeout=5)
+            path = parts.path or "/"
+            if parts.query:
+                path += "?" + parts.query
+            request = (
+                "GET " + path + " HTTP/1.1\r\nHost: " + parts.netloc + "\r\n"
+                "Connection: close\r\n\r\n"
+            )
+            upstream.sendall(request.encode())
+            while True:
+                chunk = upstream.recv(4096)
+                if not chunk:
+                    break
+                conn.sendall(chunk)
+            upstream.close()
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def shutdown(self):
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+
+
+class TunnelTests(unittest.TestCase):
+    """The data path: gateway -> exit -> origin, over a real socket."""
+
+    def setUp(self):
+        self.origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _OriginHandler)
+        self.origin_port = self.origin.server_address[1]
+        threading.Thread(target=self.origin.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+
+        self.exit = _FakeHttpProxy()
+        self.exit.start()
+
+        pool = ProxyPool([parse_proxy("http://127.0.0.1:%d" % self.exit.port)], probe_enabled=False)
+        pool.seed([{"proxy": "http://127.0.0.1:%d" % self.exit.port,
+                    "egress_ip": "198.51.100.9", "latency_ms": 12.0}])
+        store = type("Store", (), {"file_path": os.path.join(tempfile.mkdtemp(), "p.txt"),
+                                   "mtime": lambda self: 0.0, "load": lambda self: []})()
+        self.ctx = GatewayContext(pool, store, strategy="rotate", sticky_seconds=0.0)
+        self.server = GatewayServer(("127.0.0.1", 0), self.ctx)
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.origin.shutdown()
+        self.exit.shutdown()
+
+    def test_absolute_uri_is_forwarded_through_the_exit(self):
+        client = socket.create_connection(("127.0.0.1", self.server.server_address[1]), timeout=10)
+        target = "http://127.0.0.1:%d/check" % self.origin_port
+        request = (
+            "GET " + target + " HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
+            "Connection: close\r\n\r\n" % self.origin_port
+        )
+        client.sendall(request.encode())
+        data = b""
+        while True:
+            chunk = client.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        client.close()
+        self.assertIn(b"200", data.split(b"\r\n", 1)[0])
+        self.assertIn(b"origin-ok", data)
+        self.assertEqual(self.exit.requests, 1)
+
+    def test_exit_failure_is_retried_then_502(self):
+        self.exit.shutdown()
+        client = socket.create_connection(("127.0.0.1", self.server.server_address[1]), timeout=20)
+        target = "http://127.0.0.1:%d/check" % self.origin_port
+        request = (
+            "GET " + target + " HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
+            "Connection: close\r\n\r\n" % self.origin_port
+        )
+        client.sendall(request.encode())
+        data = client.recv(4096)
+        client.close()
+        self.assertTrue(data.startswith(b"HTTP/1."))
+        self.assertIn(b"502", data.split(b"\r\n", 1)[0])
+
+
+class WarmSeedTests(unittest.TestCase):
+    def make_store(self, age_seconds=0):
+        tmp = tempfile.mkdtemp(prefix="ivyinf-warm-")
+        pool_file = os.path.join(tmp, "proxies.txt")
+        open(pool_file, "w", encoding="utf-8").write("# empty\n")
+        meta = {
+            "generated_at": "2026-12-02T00:00:00Z",
+            "entries": [
+                {"proxy": "http://203.0.113.1:8080", "egress_ip": "198.51.100.1", "latency_ms": 80.0},
+                {"proxy": "http://203.0.113.2:8080", "egress_ip": None},
+            ],
+        }
+        meta_path = os.path.join(tmp, "proxies_rotating.json")
+        with open(meta_path, "w", encoding="utf-8") as handle:
+            json.dump(meta, handle)
+        if age_seconds:
+            stamp = time.time() - age_seconds
+            os.utime(meta_path, (stamp, stamp))
+        return type("Store", (), {"file_path": pool_file})()
+
+    def test_recent_batch_is_adopted(self):
+        entries = _warm_seed(self.make_store())
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["proxy"], "http://203.0.113.1:8080")
+
+    def test_stale_batch_is_ignored(self):
+        self.assertEqual(_warm_seed(self.make_store(age_seconds=7200)), [])
 
 
 if __name__ == "__main__":

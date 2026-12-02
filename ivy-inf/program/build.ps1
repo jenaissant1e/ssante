@@ -1,6 +1,7 @@
 param(
   [string]$Python = "py -3",
-  [switch]$NoInstall
+  [switch]$NoInstall,
+  [switch]$SkipTests
 )
 
 $ErrorActionPreference = "Stop"
@@ -9,6 +10,11 @@ Set-Location $PSScriptRoot
 if (-not $NoInstall) {
   & py -3 -m pip install --upgrade pyinstaller
   if ($LASTEXITCODE -ne 0) { throw "pyinstaller install failed" }
+}
+
+if (-not $SkipTests) {
+  & py -3 -m unittest discover -s tests
+  if ($LASTEXITCODE -ne 0) { throw "tests failed" }
 }
 
 & py -3 -m PyInstaller --clean --noconfirm ivyinf.spec

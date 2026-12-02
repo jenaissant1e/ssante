@@ -8,6 +8,7 @@ import os
 import shutil
 import socket
 import subprocess
+import re
 import sys
 import threading
 import time
@@ -52,6 +53,30 @@ def build_pool(cfg: Dict[str, object], probe_enabled: bool = True) -> ProxyPool:
         on_event=None,
         probe_enabled=probe_enabled,
     )
+
+
+def _warm_seed(store: "ExitStore") -> list:
+    """Adopt the last validated batch so a restart starts with live exits.
+
+    The validator writes proxies_rotating.json next to the pool file with the
+    egress IP and latency of every exit it accepted.  Seeding from it means the
+    first request after a launch does not wait for a probe sweep.
+    """
+    base = os.path.dirname(os.path.abspath(store.file_path))
+    meta_path = os.path.join(base, "proxies_rotating.json")
+    try:
+        if time.time() - os.path.getmtime(meta_path) > 3600:
+            return []
+        with open(meta_path, "r", encoding="utf-8") as handle:
+            meta = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    entries = meta.get("entries") or []
+    return [
+        entry
+        for entry in entries
+        if entry.get("proxy") and entry.get("egress_ip")
+    ]
 
 
 def _gateway_running(host: str, port: int) -> bool:
@@ -112,6 +137,10 @@ def serve(cfg: Dict[str, object], listen_override: Optional[str], open_window: b
 
     store = ExitStore(cfg)
     pool = build_pool(cfg)
+    warm = _warm_seed(store)
+    if warm:
+        adopted = pool.seed(warm)
+        print(f"[ivyinf] warm start: {adopted} exits adopted from the last validation")
     router = TunnelRouter(
         pool,
         strategy=str(cfg["strategy"]),
@@ -182,7 +211,7 @@ def _pool_refresher(ctx: GatewayContext, seconds: float) -> None:
         try:
             pairs = list(ctx.pool.candidates())
             alive = sum(1 for _proxy, health in pairs if health.alive)
-            low = len(pairs) > 20 and alive < max(3, int(len(pairs) * 0.30))
+            low = len(pairs) > 20 and alive < max(3, int(len(pairs) * 0.40))
             due = (time.monotonic() - last) >= seconds
             print(f"[ivyinf] refresh check: alive={alive}/{len(pairs)} low={low} due={due}", flush=True)
             if (alive == 0 or low) and due:
@@ -209,6 +238,44 @@ def _local_json(host: str, port: int, path: str, method: str = "GET", payload: O
 def cmd_gateway(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     return serve(cfg, args.listen, open_window=False)
+
+
+def cmd_bench(args: argparse.Namespace) -> int:
+    """Measure the running gateway: success rate, distinct exits, latency."""
+    cfg = load_config(args.config)
+    host, port = parse_listen(str(args.listen or cfg["listen"]))
+    endpoint = f"http://{host}:{port}"
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": endpoint, "https": endpoint})
+    )
+    count = max(1, int(args.count))
+    ok = 0
+    failures = 0
+    ips = []
+    times = []
+    for index in range(count):
+        started = time.time()
+        try:
+            with opener.open(args.url, timeout=float(args.timeout)) as response:
+                body = response.read(4096).decode("utf-8", "replace")
+            match = re.search(r"(?:\d{1,3}\.){3}\d{1,3}", body)
+            if match:
+                ips.append(match.group(0))
+                ok += 1
+            else:
+                failures += 1
+        except Exception as exc:  # noqa: BLE001 - a bench counts, it does not raise
+            failures += 1
+            print(f"{index + 1:>2} fail {type(exc).__name__}")
+        times.append(round(time.time() - started, 2))
+    distinct = len(set(ips))
+    print(f"requests {count}  ok {ok}  fail {failures}  distinct {distinct}")
+    if times:
+        print(f"latency  min {min(times):.2f}s  max {max(times):.2f}s  "
+              f"avg {sum(times) / len(times):.2f}s")
+    if ips:
+        print("exits    " + ", ".join(sorted(set(ips))[:12]))
+    return 0 if ok else 1
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
@@ -411,6 +478,13 @@ def build_parser() -> argparse.ArgumentParser:
     gateway_parser = sub.add_parser("gateway", parents=[common], help="run the proxy and app server")
     gateway_parser.add_argument("--listen", default=None, help="host:port override")
     gateway_parser.set_defaults(func=cmd_gateway)
+
+    bench_parser = sub.add_parser("bench", parents=[common], help="measure success rate and distinct exits")
+    bench_parser.add_argument("--listen", default=None)
+    bench_parser.add_argument("--url", default="https://api.ipify.org?format=json")
+    bench_parser.add_argument("--count", type=int, default=10)
+    bench_parser.add_argument("--timeout", type=float, default=30.0)
+    bench_parser.set_defaults(func=cmd_bench)
 
     doctor_parser = sub.add_parser("doctor", parents=[common], help="check config, pool and gateway")
     doctor_parser.add_argument("--listen", default=None, help="gateway address to check")
