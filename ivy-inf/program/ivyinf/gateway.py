@@ -934,7 +934,25 @@ class _Handler(socketserver.BaseRequestHandler):
         _send(client, 502, f"no upstream exit available{detail}\n")
 
 
+_refresh_lock = threading.Lock()
+
+
 def refresh_pool(ctx: "GatewayContext") -> int:
+    """Run one rebuild at a time.
+
+    Two cycles share the chunk filenames under .pool_chunks and the three pool
+    output files; overlapping runs fail with WinError 32 and return half a pool.
+    """
+    if not _refresh_lock.acquire(blocking=False):
+        ctx.events.add("refresh", "refresh already running; skipped")
+        return 0
+    try:
+        return _refresh_pool_locked(ctx)
+    finally:
+        _refresh_lock.release()
+
+
+def _refresh_pool_locked(ctx: "GatewayContext") -> int:
     """Rebuild the exit file from the public feeds, keeping operator entries.
 
     The validator runs offline in eight chunks and only exits that answer an
@@ -989,6 +1007,8 @@ def refresh_pool(ctx: "GatewayContext") -> int:
         with open(ctx.store.file_path, "r", encoding="utf-8", errors="ignore") as handle:
             for line in handle:
                 text = line.strip()
+                if text == "# generated":
+                    break
                 if not text or text.startswith("#"):
                     continue
                 if text in previous:
@@ -1012,9 +1032,12 @@ def refresh_pool(ctx: "GatewayContext") -> int:
         seen.add(url)
         verified.append(url)
 
-    header = "# IVY INF exit pool - rebuilt by the free-feed validator\n"
+    header = (
+        "# IVY INF exit pool - operator exits first, validated free exits after\n"
+        "# operator\n"
+    )
     with open(ctx.store.file_path, "w", encoding="utf-8") as handle:
-        handle.write(header + "\n".join(operator + verified) + "\n")
+        handle.write(header + "\n".join(operator) + "\n# generated\n" + "\n".join(verified) + "\n")
 
     ctx.pool.replace(ctx.store.load())
     adopted = ctx.pool.seed(entries)
