@@ -27,6 +27,8 @@ class Health:
     exit_ip: Optional[str] = None
     checked_at: Optional[float] = None
     last_error: Optional[str] = None
+    attempts: int = 0
+    successes: int = 0
 
 
 EventHook = Optional[Callable[..., None]]
@@ -71,6 +73,10 @@ class ProxyPool:
         self._idx = 0
         self.rotation_count = 0
         self.started_at = time.time()
+        # Exit keys used in the last few picks. A short window spreads a burst
+        # of requests over distinct addresses instead of revisiting the same
+        # three exits that happen to sit first in the file.
+        self._recent: List[str] = []
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -124,33 +130,57 @@ class ProxyPool:
             return self._proxies[self._idx]
 
     def rotate(self) -> Optional[Proxy]:
-        """Advance to the next eligible exit.  Returns the new active exit."""
+        """Advance to the next eligible exit.  Returns the new active exit.
+
+        Exits used in the last few picks are skipped while any alternative
+        exists, so a burst of requests fans out over distinct addresses.
+        """
         with self._lock:
             count = len(self._proxies)
             if count == 0:
                 return None
             now = time.monotonic()
             start = self._idx
+            eligible: List[int] = []
             for step in range(1, count + 1):
                 index = (start + step) % count
                 health = self._health[index]
                 # An exit that has never answered a probe is not an exit yet.
                 if health.checked_at is None:
-                    eligible = not self.probe_enabled
+                    ok = not self.probe_enabled
                 else:
-                    eligible = health.alive or now >= health.dead_until
-                if eligible:
-                    if index != start:
-                        self._idx = index
-                        self.rotation_count += 1
-                        self._emit(
-                            "rotate",
-                            previous=self._proxies[start].key,
-                            current=self._proxies[index].key,
-                            count=self.rotation_count,
-                        )
-                    return self._proxies[index]
-            return self._proxies[start] if not self.probe_enabled else None
+                    ok = health.alive or now >= health.dead_until
+                if ok:
+                    eligible.append(index)
+            if not eligible:
+                return self._proxies[start] if not self.probe_enabled else None
+            chosen = None
+            for index in eligible:
+                if self._proxies[index].key not in self._recent:
+                    chosen = index
+                    break
+            if chosen is None:
+                # Every eligible exit is in the window: take the one used
+                # longest ago, which is the first in the window order.
+                order = {key: i for i, key in enumerate(self._recent)}
+                chosen = min(eligible, key=lambda i: order.get(self._proxies[i].key, -1))
+            if chosen != start:
+                self._idx = chosen
+                self.rotation_count += 1
+                self._emit(
+                    "rotate",
+                    previous=self._proxies[start].key,
+                    current=self._proxies[chosen].key,
+                    count=self.rotation_count,
+                )
+            self._note_recent(self._proxies[chosen].key, count)
+            return self._proxies[chosen]
+
+    def _note_recent(self, key: str, pool_size: int) -> None:
+        window = max(4, min(32, pool_size // 2))
+        self._recent.append(key)
+        if len(self._recent) > window:
+            del self._recent[: len(self._recent) - window]
 
     def candidates(self) -> List[Tuple[Proxy, Health]]:
         with self._lock:
@@ -170,6 +200,7 @@ class ProxyPool:
                 return
             health = self._health[index]
             health.fails += 1
+            health.attempts += 1
             health.alive = False
             health.dead_until = time.monotonic() + self.cooldown
             health.last_error = error
@@ -183,6 +214,8 @@ class ProxyPool:
             health = self._health[index]
             health.alive = True
             health.fails = 0
+            health.attempts += 1
+            health.successes += 1
             health.dead_until = 0.0
             health.last_error = None
 
@@ -276,6 +309,12 @@ class ProxyPool:
                 ),
                 "last_error": health.last_error,
                 "checked_at": health.checked_at,
+                "success_rate": (
+                    round(health.successes / health.attempts, 3)
+                    if health.attempts
+                    else None
+                ),
+                "attempts": health.attempts,
             }
 
     def _find(self, proxy: Proxy) -> Optional[int]:
@@ -390,6 +429,9 @@ class ProxyPool:
             health = self._health[index]
             health.alive = alive
             health.checked_at = time.time()
+            health.attempts += 1
+            if alive:
+                health.successes += 1
             if alive:
                 health.exit_ip = exit_ip
                 health.latency_ms = latency_ms

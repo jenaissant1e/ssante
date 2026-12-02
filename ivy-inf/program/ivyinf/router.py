@@ -167,7 +167,13 @@ class TunnelRouter:
 
     def _score(self, health: Health) -> float:
         latency = health.latency_ms if health.latency_ms is not None else 900.0
-        return latency + health.fails * 750.0 + (250.0 if not health.alive else 0.0)
+        rate = (health.successes / health.attempts) if health.attempts else 1.0
+        return (
+            latency
+            + health.fails * 750.0
+            + (1.0 - rate) * 4000.0
+            + (250.0 if not health.alive else 0.0)
+        )
 
     def _worth_switching(self, current: Proxy, best: Proxy, now: float) -> bool:
         if best.key == current.key:

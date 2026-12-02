@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import base64
 import ipaddress
+import re
 import socket
 import ssl
 import struct
 from dataclasses import dataclass
 from typing import Iterable, List, Optional
 from urllib.parse import quote, unquote, urlsplit
+
+_HOST_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
 
 __all__ = [
     "Proxy",
@@ -106,6 +109,10 @@ def parse_proxy(raw: str) -> Proxy:
     host = parts.hostname
     if not host:
         raise ValueError(f"missing proxy host: {raw.strip()}")
+    # Feed lines carry prose, tags and HTML fragments.  A host that contains a
+    # space or a character outside the host alphabet is not an exit.
+    if not _HOST_RE.match(host):
+        raise ValueError(f"bad proxy host: {raw.strip()}")
     try:
         port = parts.port or DEFAULT_PORTS[scheme]
     except ValueError as exc:

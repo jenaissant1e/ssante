@@ -393,9 +393,60 @@ class GatewayContext:
 
     proxy_endpoint: str = ""
 
+    def metrics_text(self) -> str:
+        """Prometheus text for the numbers that matter to an operator."""
+        snapshot = self.pool.snapshot()
+        rows = snapshot["exits"]  # type: ignore[index]
+        alive = sum(1 for row in rows if row.get("alive"))  # type: ignore[union-attr]
+        with self.lock:
+            stats = dict(self.stats)
+        refresh = getattr(self, "refresh_state", None) or {}
+        lines = [
+            "# TYPE ivyinf_up gauge",
+            "ivyinf_up 1",
+            "# TYPE ivyinf_exits gauge",
+            f"ivyinf_exits {len(rows)}",
+            "ivyinf_exits_alive " + str(alive),
+            "ivyinf_rotation_count " + str(snapshot["rotation_count"]),
+            "ivyinf_uptime_seconds " + str(int(time.time() - self.started)),
+            "ivyinf_refresh_running " + ("1" if refresh.get("running") else "0"),
+        ]
+        if refresh.get("result") is not None:
+            lines.append("ivyinf_refresh_last_result " + str(refresh["result"]))
+        for key, value in stats.items():
+            lines.append(f'ivyinf_stat{{name="{key}"}} {value}')
+        return "\n".join(lines) + "\n"
+
+    def persist_state(self) -> None:
+        """Write the numbers to disk so they survive the process."""
+        snapshot = self.pool.snapshot()
+        rows = snapshot["exits"]  # type: ignore[index]
+        active = next((row for row in rows if row.get("active")), {})  # type: ignore[union-attr]
+        with self.lock:
+            stats = dict(self.stats)
+        payload = {
+            "written_at": time.time(),
+            "uptime_seconds": round(time.time() - self.started, 1),
+            "rotation_count": self.pool.rotation_count,
+            "exits": len(rows),
+            "alive": sum(1 for row in rows if row.get("alive")),  # type: ignore[union-attr]
+            "active_exit_ip": active.get("exit_ip"),
+            "stats": stats,
+            "refresh": getattr(self, "refresh_state", None),
+        }
+        path = os.path.join(os.path.dirname(os.path.abspath(self.store.file_path)), "state.json")
+        tmp = path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, indent=1)
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
     def watcher(self) -> None:
-        """Reload the exit file when it changes on disk."""
+        """Reload the exit file when it changes on disk; keep state.json fresh."""
         last = self.store.mtime()
+        last_save = 0.0
         while not self._stop.is_set():
             self._stop.wait(2.0)
             current = self.store.mtime()
@@ -406,6 +457,10 @@ class GatewayContext:
                     self.events.add("reload", "proxies.txt changed on disk")
                 except Exception as exc:  # pragma: no cover - defensive
                     self.events.add("error", f"reload failed: {exc}")
+            now = time.monotonic()
+            if now - last_save >= 30.0:
+                last_save = now
+                self.persist_state()
 
     _stop = threading.Event()
 
@@ -476,7 +531,21 @@ class _Handler(socketserver.BaseRequestHandler):
             _send(client, 200, HTML, "text/html; charset=utf-8")
             return
         if method == "GET" and path == "/healthz":
-            _send_json(client, 200, {"ok": True})
+            snapshot = ctx.pool.snapshot()
+            rows = snapshot["exits"]
+            refresh = getattr(ctx, "refresh_state", None) or {}
+            _send_json(client, 200, {
+                "ok": True,
+                "version": ctx.version,
+                "uptime_seconds": round(time.time() - ctx.started, 1),
+                "exits": len(rows),
+                "alive": sum(1 for row in rows if row.get("alive")),
+                "rotation_count": snapshot["rotation_count"],
+                "refresh_running": bool(refresh.get("running")),
+            })
+            return
+        if method == "GET" and path == "/metrics":
+            _send(client, 200, ctx.metrics_text(), "text/plain; version=0.0.4")
             return
         if method == "GET" and path == "/status":
             _send_json(client, 200, ctx.status_payload())
@@ -1032,12 +1101,28 @@ def _refresh_pool_locked(ctx: "GatewayContext") -> int:
         seen.add(url)
         verified.append(url)
 
+    # Keep the still-live entries from the previous batch.  Each cycle then
+    # adds to the pool instead of replacing a working set with a smaller one.
+    alive_old = [
+        proxy.url
+        for proxy, health in ctx.pool.candidates()
+        if health.alive and health.checked_at is not None
+    ]
+    merged = list(verified)
+    known = set(operator) | set(merged)
+    for url in alive_old:
+        if len(merged) >= 2000:
+            break
+        if url not in known:
+            known.add(url)
+            merged.append(url)
+
     header = (
         "# IVY INF exit pool - operator exits first, validated free exits after\n"
         "# operator\n"
     )
     with open(ctx.store.file_path, "w", encoding="utf-8") as handle:
-        handle.write(header + "\n".join(operator) + "\n# generated\n" + "\n".join(verified) + "\n")
+        handle.write(header + "\n".join(operator) + "\n# generated\n" + "\n".join(merged) + "\n")
 
     ctx.pool.replace(ctx.store.load())
     adopted = ctx.pool.seed(entries)

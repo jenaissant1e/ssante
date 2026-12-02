@@ -211,6 +211,37 @@ def cmd_gateway(args: argparse.Namespace) -> int:
     return serve(cfg, args.listen, open_window=False)
 
 
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """Check the parts the gateway needs before a launch."""
+    cfg = load_config(args.config)
+    failures = 0
+
+    def check(name: str, ok: bool, detail: str = "") -> None:
+        nonlocal failures
+        print(("PASS " if ok else "FAIL ") + name + (" - " + detail if detail else ""))
+        if not ok:
+            failures += 1
+
+    check("config", True, str(cfg.get("_config_path")))
+    try:
+        store = ExitStore(cfg)
+        entries = store.load()
+        check("pool file", len(entries) > 0, f"{len(entries)} exits in {store.file_path}")
+    except Exception as exc:  # noqa: BLE001 - a doctor reports, it does not raise
+        check("pool file", False, str(exc)[:120])
+    host, port = parse_listen(str(args.listen or cfg["listen"]))
+    running = _gateway_running(host, port)
+    check("gateway", running, f"{host}:{port}")
+    if running:
+        try:
+            data = _local_json(host, port, "/healthz")
+            check("healthz", bool(data.get("ok")), json.dumps(data)[:140])
+        except Exception as exc:  # noqa: BLE001
+            check("healthz", False, str(exc)[:100])
+    print(f"{failures} failure(s)")
+    return 0 if failures == 0 else 1
+
+
 def cmd_ui(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     return serve(cfg, args.listen, open_window=True)
@@ -380,6 +411,10 @@ def build_parser() -> argparse.ArgumentParser:
     gateway_parser = sub.add_parser("gateway", parents=[common], help="run the proxy and app server")
     gateway_parser.add_argument("--listen", default=None, help="host:port override")
     gateway_parser.set_defaults(func=cmd_gateway)
+
+    doctor_parser = sub.add_parser("doctor", parents=[common], help="check config, pool and gateway")
+    doctor_parser.add_argument("--listen", default=None, help="gateway address to check")
+    doctor_parser.set_defaults(func=cmd_doctor)
 
     ui_parser = sub.add_parser("ui", parents=[common], help="run the gateway and open the app window")
     ui_parser.add_argument("--listen", default=None, help="host:port override")
