@@ -7,10 +7,11 @@ import re
 import ssl
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from .upstream import Proxy, UpstreamError, tunnel as default_tunnel
+from .upstream import Proxy, UpstreamError, parse_proxy, tunnel as default_tunnel
 
 __all__ = ["ProxyPool", "Health"]
 
@@ -133,7 +134,12 @@ class ProxyPool:
             for step in range(1, count + 1):
                 index = (start + step) % count
                 health = self._health[index]
-                if health.alive or now >= health.dead_until:
+                # An exit that has never answered a probe is not an exit yet.
+                if health.checked_at is None:
+                    eligible = not self.probe_enabled
+                else:
+                    eligible = health.alive or now >= health.dead_until
+                if eligible:
                     if index != start:
                         self._idx = index
                         self.rotation_count += 1
@@ -144,7 +150,7 @@ class ProxyPool:
                             count=self.rotation_count,
                         )
                     return self._proxies[index]
-            return self._proxies[start]
+            return self._proxies[start] if not self.probe_enabled else None
 
     def candidates(self) -> List[Tuple[Proxy, Health]]:
         with self._lock:
@@ -181,18 +187,48 @@ class ProxyPool:
             health.last_error = None
 
     def probe_all(self, force: bool = False) -> List[Dict[str, object]]:
-        """Probe every exit once (subject to probe_interval unless forced)."""
-        for proxy in list(self._proxies):
-            if self._stop.is_set():
-                break
-            if not force:
-                with self._lock:
-                    index = self._find(proxy)
-                    checked = self._health[index].checked_at if index is not None else None
-                if checked is not None and time.time() - checked < self.probe_interval:
+        """Probe every due exit in parallel; a 500-exit pool must not take an hour."""
+        now = time.time()
+        due: List[Proxy] = []
+        with self._lock:
+            for index, proxy in enumerate(self._proxies):
+                checked = self._health[index].checked_at
+                if not force and checked is not None and now - checked < self.probe_interval:
                     continue
-            self._probe(proxy)
+                due.append(proxy)
+        if not due or self._stop.is_set():
+            return self.snapshot()["exits"]  # type: ignore[index]
+        workers = min(32, len(due))
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pool-probe") as pool:
+            list(pool.map(self._probe, due))
         return self.snapshot()["exits"]  # type: ignore[index]
+
+    def seed(self, entries) -> int:
+        """Adopt results from the offline validator: no re-probe before use."""
+        by_key = {}
+        for entry in entries or []:
+            try:
+                proxy = parse_proxy(str(entry.get("proxy", "")))
+            except ValueError:
+                continue
+            by_key[proxy.key] = entry
+        adopted = 0
+        with self._lock:
+            for index, proxy in enumerate(self._proxies):
+                entry = by_key.get(proxy.key)
+                if entry is None:
+                    continue
+                health = self._health[index]
+                health.alive = True
+                health.fails = 0
+                health.dead_until = 0.0
+                health.exit_ip = entry.get("egress_ip")
+                latency = entry.get("latency_ms")
+                health.latency_ms = float(latency) if latency is not None else None
+                health.checked_at = time.time()
+                health.last_error = None
+                adopted += 1
+        return adopted
 
     def probe_active(self) -> Optional[Dict[str, object]]:
         proxy = self.current()
@@ -324,12 +360,17 @@ class ProxyPool:
             except OSError:
                 pass
 
+        if error is not None or exit_ip is None:
+            reason = error or "probe returned no exit ip"
+            self._set_health(proxy, alive=False, error=reason)
+            self._emit("probe_fail", proxy=proxy.key, error=reason)
+            return
         self._set_health(
             proxy,
             alive=True,
             exit_ip=exit_ip,
             latency_ms=round(latency, 1),
-            error=error,
+            error=None,
         )
         self._emit("probe_ok", proxy=proxy.key, exit_ip=exit_ip)
 

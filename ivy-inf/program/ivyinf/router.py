@@ -46,6 +46,18 @@ class TunnelRouter:
     def pick(self, host: str, tried: Set[str]) -> Optional[Proxy]:
         with self._lock:
             now = time.monotonic()
+            if self.strategy == "rotate":
+                # One exit per tunnel. A long-lived pinned exit would keep the
+                # same public address for every request in the session, which
+                # is exactly what the free-limit wall keys on.
+                for _ in range(max(len(self.pool), 1)):
+                    candidate = self.pool.rotate()
+                    if candidate is None:
+                        break
+                    if candidate.key not in tried and self._usable(candidate, now):
+                        return candidate
+                # Nothing healthy: a cooling exit still beats a 502.
+                return self._fallback(tried)
             if self.strategy == "sticky":
                 pinned = self._pinned(host, now, tried)
                 if pinned is not None:
@@ -95,7 +107,12 @@ class TunnelRouter:
 
     def _usable(self, proxy: Proxy, now: float) -> bool:
         health = self.pool.health_for(proxy)
-        return health is not None and (health.alive or now >= health.dead_until)
+        if health is None:
+            return False
+        if health.checked_at is None:
+            # Unprobed exits are not exits while the health thread runs.
+            return not self.pool.probe_enabled
+        return health.alive or now >= health.dead_until
 
     def _pinned(self, host: str, now: float, tried: Set[str]) -> Optional[Proxy]:
         entry = self._sticky.get(host)
@@ -120,7 +137,7 @@ class TunnelRouter:
         best_proxy: Optional[Proxy] = None
         best_score = float("inf")
         for proxy, health in self.pool.candidates():
-            if proxy.key in tried or not (health.alive or now >= health.dead_until):
+            if proxy.key in tried or not self._usable(proxy, now):
                 continue
             score = self._score(health)
             if score < best_score:
@@ -133,9 +150,19 @@ class TunnelRouter:
         for _ in range(count):
             candidate = self.pool.rotate()
             if candidate is None:
-                return None
+                break
             if candidate.key not in tried and self._usable(candidate, now):
                 return candidate
+        return self._fallback(tried)
+
+    def _fallback(self, tried: Set[str]) -> Optional[Proxy]:
+        """Last resort: any exit not already tried, cooling or not."""
+        for proxy, health in self.pool.candidates():
+            if proxy.key in tried:
+                continue
+            if health.checked_at is None and self.pool.probe_enabled:
+                continue
+            return proxy
         return None
 
     def _score(self, health: Health) -> float:

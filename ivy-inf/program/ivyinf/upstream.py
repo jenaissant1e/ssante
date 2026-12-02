@@ -124,7 +124,12 @@ def parse_proxy_lines(lines: Iterable[str]) -> List[Proxy]:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        out.append(parse_proxy(line))
+        try:
+            out.append(parse_proxy(line))
+        except ValueError:
+            # One unsupported line (socks4 from a public feed, a typo) must not
+            # take the whole pool file down with it.
+            continue
     return out
 
 

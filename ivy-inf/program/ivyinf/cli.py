@@ -9,6 +9,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 import webbrowser
@@ -130,6 +131,10 @@ def serve(cfg: Dict[str, object], listen_override: Optional[str], open_window: b
         strategy=str(cfg["strategy"]),
         sticky_seconds=float(cfg["sticky_seconds"]),
         rotate_on_status=cfg.get("rotate_on_status") or (429,),
+        retry_attempts=int(cfg.get("retry_attempts") or 4),
+        replay_limit=int(cfg.get("replay_max_bytes") or 8 * 1024 * 1024),
+        max_requests_per_exit=int(cfg.get("max_requests_per_exit") or 0),
+        first_byte_timeout=float(cfg.get("first_byte_timeout_seconds") or 15.0),
         version=__version__,
     )
     server = GatewayServer((host, port), ctx)
@@ -137,6 +142,14 @@ def serve(cfg: Dict[str, object], listen_override: Optional[str], open_window: b
     ctx.proxy_endpoint = f"{bound_host}:{bound_port}"
     pool.start()
     ctx.start_watcher()
+    refresh_seconds = float(cfg.get("pool_refresh_seconds") or 0)
+    if refresh_seconds > 0:
+        threading.Thread(
+            target=_pool_refresher,
+            args=(ctx, refresh_seconds),
+            name="pool-refresh",
+            daemon=True,
+        ).start()
 
     print(f"[ivyinf] IVY INF {__version__}")
     print(f"[ivyinf] app and proxy listening on {bound_host}:{bound_port}")
@@ -156,6 +169,28 @@ def serve(cfg: Dict[str, object], listen_override: Optional[str], open_window: b
         server.shutdown()
         server.server_close()
     return 0
+
+
+def _pool_refresher(ctx: GatewayContext, seconds: float) -> None:
+    """Heal a dead pool without touching one that still has a live exit."""
+    from .gateway import refresh_pool
+
+    interval = 60.0
+    last = 0.0
+    time.sleep(min(15.0, interval))
+    while True:
+        try:
+            pairs = list(ctx.pool.candidates())
+            alive = sum(1 for _proxy, health in pairs if health.alive)
+            low = len(pairs) > 20 and alive < max(3, int(len(pairs) * 0.30))
+            due = (time.monotonic() - last) >= seconds
+            print(f"[ivyinf] refresh check: alive={alive}/{len(pairs)} low={low} due={due}", flush=True)
+            if (alive == 0 or low) and due:
+                refresh_pool(ctx)
+                last = time.monotonic()
+        except Exception as exc:  # noqa: BLE001 - the loop is the product
+            ctx.events.add("error", f"pool refresh failed: {exc}")
+        time.sleep(interval)
 
 
 def _local_json(host: str, port: int, path: str, method: str = "GET", payload: Optional[object] = None):
@@ -280,6 +315,49 @@ def cmd_remove(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_rotator(args: argparse.Namespace) -> int:
+    from .net import rotator
+
+    argv = ["--list", args.list, "--socks", args.socks, "--http", args.http, "--mode", args.mode]
+    if args.reload:
+        argv += ["--reload", str(args.reload)]
+    if args.verbose:
+        argv.append("--verbose")
+    return rotator.main(argv)
+
+
+def cmd_refresh(args: argparse.Namespace) -> int:
+    path = os.path.abspath(args.config or default_config_path())
+    os.environ["IVYINF_POOL_DIR"] = os.path.dirname(path)
+    from .net import pool_refresh
+
+    if args.once:
+        pool_refresh.main(["--once"])
+        cfg = load_config(args.config)
+        host, port = parse_listen(str(cfg["listen"]))
+        if _gateway_running(host, port):
+            try:
+                _local_json(host, port, "/reload", "POST", {})
+                print("[ivyinf] running gateway reloaded")
+            except Exception as exc:
+                _warn(f"gateway reload failed: {exc}")
+        return 0
+    return pool_refresh.main(["--interval", str(args.interval)])
+
+
+def cmd_ipv6(args: argparse.Namespace) -> int:
+    from .net import ipv6_rotator
+
+    argv = ["--socks", args.socks, "--http", args.http, "--pool", str(args.pool)]
+    if args.status:
+        argv.append("--status")
+    if args.no_ephemeral:
+        argv.append("--no-ephemeral")
+    if args.verbose:
+        argv.append("--verbose")
+    return ipv6_rotator.main(argv)
+
+
 def cmd_init(args: argparse.Namespace) -> int:
     path = args.config or default_config_path()
     write_default_config(path)
@@ -326,6 +404,38 @@ def build_parser() -> argparse.ArgumentParser:
     remove_parser = sub.add_parser("remove", parents=[common], help="remove an exit")
     remove_parser.add_argument("url")
     remove_parser.set_defaults(func=cmd_remove)
+
+    rotator_parser = sub.add_parser(
+        "rotator", parents=[common], help="rotating SOCKS5/HTTP proxy over a validated pool"
+    )
+    rotator_parser.add_argument(
+        "--list",
+        default=os.path.join(os.path.dirname(default_config_path()), "proxies_rotating_fast.txt"),
+    )
+    rotator_parser.add_argument("--socks", default="127.0.0.1:9051")
+    rotator_parser.add_argument("--http", default="127.0.0.1:9052")
+    rotator_parser.add_argument("--mode", default="rr", help="rr, random or sticky:N")
+    rotator_parser.add_argument("--reload", type=int, default=60)
+    rotator_parser.add_argument("--verbose", action="store_true")
+    rotator_parser.set_defaults(func=cmd_rotator)
+
+    refresh_parser = sub.add_parser(
+        "refresh", parents=[common], help="download and validate the rotating pool"
+    )
+    refresh_parser.add_argument("--once", action="store_true")
+    refresh_parser.add_argument("--interval", type=int, default=1800)
+    refresh_parser.set_defaults(func=cmd_refresh)
+
+    ipv6_parser = sub.add_parser(
+        "ipv6", parents=[common], help="IPv6 source-address rotator"
+    )
+    ipv6_parser.add_argument("--status", action="store_true")
+    ipv6_parser.add_argument("--socks", default="127.0.0.1:1080")
+    ipv6_parser.add_argument("--http", default="127.0.0.1:1081")
+    ipv6_parser.add_argument("--pool", type=int, default=256)
+    ipv6_parser.add_argument("--no-ephemeral", action="store_true")
+    ipv6_parser.add_argument("--verbose", action="store_true")
+    ipv6_parser.set_defaults(func=cmd_ipv6)
 
     init_parser = sub.add_parser("init", parents=[common], help="write a default config and exit file")
     init_parser.set_defaults(func=cmd_init)

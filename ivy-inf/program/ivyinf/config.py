@@ -33,13 +33,18 @@ DEFAULTS: Dict[str, object] = {
     "check_port": 443,
     "direct_fallback": False,
     "enabled": True,
+    "retry_attempts": 4,
+    "replay_max_bytes": 8388608,
+    "max_requests_per_exit": 0,
+    "first_byte_timeout_seconds": 15.0,
     "fetch_attempts": 3,
     "fetch_timeout_seconds": 25.0,
     "proxies_file": "proxies.txt",
     "proxies": [],
+    "pool_refresh_seconds": 1800.0,
 }
 
-PROXY_FILE_HEADER = """# IVY INF exit pool — one exit per line.
+PROXY_FILE_HEADER = """# IVY INF exit pool â€” one exit per line.
 # http://host:port
 # http://user:pass@host:port
 # socks5://user:pass@host:port

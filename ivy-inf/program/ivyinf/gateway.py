@@ -36,6 +36,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import upstream
 from .config import ExitStore
+from .resilience import RetryPolicy, classify, read_response_head
 from .pool import ProxyPool
 from .router import TunnelRouter
 
@@ -147,16 +148,17 @@ def _compose(method: str, target: str, version: str, header_lines: Iterable[str]
     return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1", "replace")
 
 
-def _relay(a: socket.socket, b: socket.socket, deadline: Optional[float] = None) -> None:
+def _relay(a: socket.socket, b: socket.socket, idle_timeout: Optional[float] = None) -> None:
+    """Pump both directions until either side closes.
+
+    idle_timeout limits silence, not lifetime: every byte through the pair
+    restarts the clock, so a live stream is never cut at a rotation
+    boundary, while a dead idle tunnel is still reclaimed.
+    """
     sockets = [a, b]
     try:
         while True:
-            timeout = IDLE_TIMEOUT
-            if deadline is not None:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                timeout = min(timeout, remaining)
+            timeout = IDLE_TIMEOUT if idle_timeout is None else min(IDLE_TIMEOUT, idle_timeout)
             try:
                 ready, _, _ = select.select(sockets, [], [], timeout)
             except (OSError, ValueError):
@@ -185,6 +187,26 @@ def _relay(a: socket.socket, b: socket.socket, deadline: Optional[float] = None)
                 sock.close()
             except OSError:
                 pass
+
+
+def _drain(sock: socket.socket, limit: int = 65536, timeout: float = 1.0) -> bytes:
+    """Read a bounded remainder of a response we are about to throw away."""
+    buf = bytearray()
+    try:
+        sock.settimeout(timeout)
+        while len(buf) < limit:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            buf.extend(chunk)
+    except OSError:
+        pass
+    finally:
+        try:
+            sock.settimeout(None)
+        except OSError:
+            pass
+    return bytes(buf)
 
 
 class EventLog:
@@ -220,6 +242,11 @@ class GatewayContext:
         strategy: str = "smart",
         sticky_seconds: float = 60.0,
         rotate_on_status: Iterable[int] = (429,),
+        retry_attempts: int = 4,
+        retry_statuses: Optional[Iterable[int]] = None,
+        replay_limit: int = 8 * 1024 * 1024,
+        max_requests_per_exit: int = 0,
+        first_byte_timeout: float = 15.0,
         fork_url: str = "https://github.com/justvoiden/IV",
         version: str = "1.1.0",
     ) -> None:
@@ -235,10 +262,30 @@ class GatewayContext:
         self.enabled = bool(enabled)
         self.smart_tunneling = bool(smart_tunneling)
         self.rotate_on_status = {int(value) for value in rotate_on_status}
+        self.retry = RetryPolicy(
+            attempts=max(1, int(retry_attempts)),
+            retry_statuses=set(int(value) for value in (retry_statuses or ()))
+            | set(self.rotate_on_status)
+            | {403, 407, 408, 425, 500, 502, 503, 504, 520, 522, 524},
+            replay_limit=max(0, int(replay_limit)),
+            max_requests_per_exit=max(0, int(max_requests_per_exit)),
+        )
+        self.first_byte_timeout = float(first_byte_timeout)
+        self._exit_counts: Dict[str, int] = {}
         self.fork_url = fork_url
         self.version = version
         self.started = time.time()
-        self.stats = {"connections": 0, "proxied": 0, "direct": 0, "errors": 0}
+        self.stats = {
+            "connections": 0,
+            "proxied": 0,
+            "direct": 0,
+            "errors": 0,
+            "retries": 0,
+            "replays": 0,
+            "limit_rotations": 0,
+            "budget_rotations": 0,
+            "early_resets": 0,
+        }
         self.lock = threading.Lock()
         self.events = EventLog()
 
@@ -275,8 +322,29 @@ class GatewayContext:
 
     def note_status(self, proxy: upstream.Proxy, status: int) -> None:
         if status in self.rotate_on_status:
+            # Bench the exit that produced the limit. Rotating alone is not
+            # enough: smart routing can hand the next request back to the same
+            # address while its health still reads alive.
+            self.note_failure(proxy, f"http {status}")
+            with self.lock:
+                self.stats["limit_rotations"] = self.stats.get("limit_rotations", 0) + 1
             self.router.rotate(f"http {status}")
-            self.events.add("rotate", f"auto-rotate after HTTP {status}")
+            self.events.add("rotate", f"auto-rotate after HTTP {status} from {proxy.masked_url}")
+
+    def note_request(self, proxy: upstream.Proxy) -> None:
+        """Count requests per exit and rotate out before the quota wall."""
+        limit = self.retry.max_requests_per_exit
+        if limit <= 0:
+            return
+        with self.lock:
+            count = self._exit_counts.get(proxy.key, 0) + 1
+            self._exit_counts[proxy.key] = count
+        if count < limit:
+            return
+        with self.lock:
+            self._exit_counts[proxy.key] = 0
+            self.stats["budget_rotations"] = self.stats.get("budget_rotations", 0) + 1
+        self.router.rotate(f"budget {limit}")
 
     # -- app state ---------------------------------------------------------
 
@@ -312,7 +380,14 @@ class GatewayContext:
             "rotation_count": snapshot.get("rotation_count"),
             "exits": snapshot.get("exits"),
             "stats": stats,
+            "retry": {
+                "attempts": self.retry.attempts,
+                "statuses": sorted(self.retry.retry_statuses),
+                "replay_max_bytes": self.retry.replay_limit,
+                "max_requests_per_exit": self.retry.max_requests_per_exit,
+            },
             "exits_file": self.store.file_path,
+            "refresh": getattr(self, "refresh_state", None),
             "events": self.events.since(0),
         }
 
@@ -447,6 +522,10 @@ class _Handler(socketserver.BaseRequestHandler):
             ctx.pool.replace(ctx.store.load())
             _send_json(client, 200, ctx.pool.snapshot())
             return
+        if path == "/refresh" and method == "POST":
+            threading.Thread(target=refresh_pool, args=(ctx,), daemon=True).start()
+            _send_json(client, 202, {"started": True})
+            return
         if path == "/rotate" and method in ("GET", "POST"):
             proxy = ctx.enabled and ctx.router.rotate("api") or None
             name = proxy.masked_url if proxy else "none"
@@ -540,49 +619,161 @@ class _Handler(socketserver.BaseRequestHandler):
     # -- proxy paths -------------------------------------------------------
 
     def _tunnel(self, client: socket.socket, host: str, port: int, initial: bytes = b"") -> None:
+        """CONNECT tunnel.
+
+        An exit that accepts the handshake and then drops before answering a
+        byte is not a normal failure: the client is already past the 200. The
+        client's first bytes are buffered and replayed through the next exit,
+        so a dead exit costs latency instead of an interruption.
+        """
         ctx: GatewayContext = self.server.ctx  # type: ignore[attr-defined]
-        upstream_sock: Optional[socket.socket] = None
         tried: Set[str] = set()
-        proxy: Optional[upstream.Proxy] = None
-        if ctx.enabled:
-            while True:
-                candidate = ctx.pick(host, tried)
-                if candidate is None:
-                    break
+        buffered = bytearray(initial or b"")
+        established = False
+        last_error = ""
+        attempts = ctx.retry.attempts
+
+        for attempt in range(1, attempts + 1):
+            proxy: Optional[upstream.Proxy] = None
+            sock: Optional[socket.socket] = None
+            if ctx.enabled:
+                proxy = ctx.pick(host, tried)
+            if proxy is not None:
                 try:
-                    upstream_sock = upstream.tunnel(candidate, host, port, ctx.connect_timeout)
-                    ctx.note_success(candidate)
-                    proxy = candidate
-                    break
+                    sock = upstream.tunnel(proxy, host, port, ctx.connect_timeout)
+                    ctx.note_success(proxy)
+                    ctx.note_request(proxy)
                 except upstream.UpstreamError as exc:
-                    ctx.note_failure(candidate, str(exc))
+                    ctx.note_failure(proxy, str(exc))
                     ctx.count("errors")
-                    tried.add(candidate.key)
+                    last_error = str(exc)
+                    tried.add(proxy.key)
+                    continue
+            elif not ctx.enabled or ctx.direct_fallback:
+                try:
+                    sock = socket.create_connection((host, port), timeout=ctx.connect_timeout)
+                    ctx.count("direct")
+                except OSError as exc:
+                    last_error = str(exc)
+                    continue
+            else:
+                break
 
-        if upstream_sock is None and (ctx.direct_fallback or not ctx.enabled):
+            if not established:
+                try:
+                    client.sendall(b"HTTP/1.1 200 Connection Established\r\nProxy-Agent: ivyinf\r\n\r\n")
+                except OSError:
+                    sock.close()
+                    return
+                established = True
+
             try:
-                upstream_sock = socket.create_connection((host, port), timeout=ctx.connect_timeout)
-                ctx.count("direct")
+                if buffered:
+                    sock.sendall(bytes(buffered))
             except OSError as exc:
-                _send(client, 502, f"direct connect failed: {exc}\n")
-                return
+                ctx.count("errors")
+                with ctx.lock:
+                    ctx.stats["early_resets"] = ctx.stats.get("early_resets", 0) + 1
+                if proxy is not None:
+                    ctx.note_failure(proxy, f"write {classify(exc)}")
+                    tried.add(proxy.key)
+                sock.close()
+                last_error = str(exc)
+                continue
 
-        if upstream_sock is None:
-            _send(client, 502, "no upstream exit available\n")
+            if proxy is not None:
+                ctx.count("proxied")
+
+            state = {"client_spoke": bool(buffered), "server_spoke": False}
+            outcome = self._tunnel_relay(client, sock, ctx, state)
+            if outcome == "retry" and attempt < attempts:
+                # The exit took the handshake and dropped us before either side
+                # said anything. The client cannot tell: re-dial and keep the
+                # same 200.
+                ctx.count("errors")
+                with ctx.lock:
+                    ctx.stats["early_resets"] = ctx.stats.get("early_resets", 0) + 1
+                if proxy is not None:
+                    ctx.note_failure(proxy, "closed before first byte")
+                    tried.add(proxy.key)
+                sock.close()
+                last_error = "closed before first byte"
+                continue
             return
 
-        try:
-            client.sendall(b"HTTP/1.1 200 Connection Established\r\nProxy-Agent: ivyinf\r\n\r\n")
-            if initial:
-                upstream_sock.sendall(initial)
-        except OSError:
-            upstream_sock.close()
-            return
-        if proxy is not None:
-            ctx.count("proxied")
-        lifetime = ctx.tunnel_lifetime
-        deadline = time.monotonic() + lifetime if lifetime > 0 else None
-        _relay(client, upstream_sock, deadline)
+        detail = f": {last_error}" if last_error else ""
+        _send(client, 502, f"no upstream exit available{detail}\n")
+
+    # -- tunnel relay ------------------------------------------------------
+
+    def _tunnel_relay(
+        self, client: socket.socket, upstream_sock: socket.socket, ctx: GatewayContext, state: Dict[str, bool]
+    ) -> Optional[str]:
+        """Pump a CONNECT tunnel.
+
+        Returns "retry" when the exit died while neither side had spoken yet:
+        at that point a fresh exit is indistinguishable from the original, so
+        the caller may re-dial without the client ever noticing.
+        """
+        idle = ctx.tunnel_lifetime or None
+        while True:
+            timeout = IDLE_TIMEOUT if idle is None else min(IDLE_TIMEOUT, idle)
+            try:
+                ready, _, _ = select.select([client, upstream_sock], [], [], timeout)
+            except (OSError, ValueError):
+                return None
+            if not ready:
+                return None
+            for src in ready:
+                dst = upstream_sock if src is client else client
+                try:
+                    data = src.recv(CHUNK)
+                except OSError:
+                    return None
+                if not data:
+                    if src is upstream_sock and not state["client_spoke"] and not state["server_spoke"]:
+                        return "retry"
+                    return None
+                if src is client:
+                    state["client_spoke"] = True
+                else:
+                    state["server_spoke"] = True
+                try:
+                    dst.sendall(data)
+                except OSError:
+                    return None
+
+    # -- plain HTTP --------------------------------------------------------
+
+    def _request_body(
+        self, client: socket.socket, header_lines: List[str], remainder: bytes
+    ) -> Tuple[bytes, bool]:
+        """Return (body, replayable). Replayable means the whole body is held."""
+        ctx: GatewayContext = self.server.ctx  # type: ignore[attr-defined]
+        length = 0
+        chunked = False
+        for line in header_lines:
+            name, _, value = line.partition(":")
+            lowered = name.strip().lower()
+            if lowered == "content-length":
+                try:
+                    length = int(value.strip())
+                except ValueError:
+                    length = 0
+            elif lowered == "transfer-encoding" and "chunked" in value.lower():
+                chunked = True
+        if chunked or length > ctx.retry.replay_limit:
+            return remainder, False
+        if length <= 0:
+            return b"", True
+        buf = bytearray(remainder[:length])
+        client.settimeout(ctx.head_timeout)
+        while len(buf) < length:
+            chunk = client.recv(length - len(buf))
+            if not chunk:
+                break
+            buf.extend(chunk)
+        return bytes(buf), True
 
     def _forward(
         self,
@@ -593,6 +784,7 @@ class _Handler(socketserver.BaseRequestHandler):
         header_lines: List[str],
         remainder: bytes = b"",
     ) -> None:
+        """Absolute-URI HTTP, with transparent replay on a failed exit."""
         ctx: GatewayContext = self.server.ctx  # type: ignore[attr-defined]
         parts = urlsplit(target)
         scheme = parts.scheme.lower()
@@ -602,99 +794,245 @@ class _Handler(socketserver.BaseRequestHandler):
         host = parts.hostname
         port = parts.port or (443 if scheme == "https" else 80)
 
-        upstream_sock: Optional[socket.socket] = None
-        proxy: Optional[upstream.Proxy] = None
+        body, replayable = self._request_body(client, header_lines, remainder)
+        attempts = ctx.retry.attempts if replayable else 1
         tried: Set[str] = set()
-        if ctx.enabled:
-            while True:
-                candidate = ctx.pick(host, tried)
-                if candidate is None:
-                    break
-                try:
-                    if candidate.scheme in ("http", "https"):
-                        upstream_sock = upstream.connect_proxy(candidate, ctx.connect_timeout)
-                    else:
-                        upstream_sock = upstream.tunnel(candidate, host, port, ctx.connect_timeout)
-                    ctx.note_success(candidate)
-                    proxy = candidate
-                    break
-                except upstream.UpstreamError as exc:
-                    ctx.note_failure(candidate, str(exc))
-                    ctx.count("errors")
-                    tried.add(candidate.key)
+        last_error = ""
+        last_response: Optional[bytes] = None
 
-        if proxy is not None:
-            ctx.count("proxied")
-            if proxy.scheme in ("http", "https"):
-                request = _compose(method, target, version, header_lines)
+        for attempt in range(1, attempts + 1):
+            proxy: Optional[upstream.Proxy] = None
+            sock: Optional[socket.socket] = None
+            if ctx.enabled:
+                proxy = ctx.pick(host, tried)
+            if proxy is not None:
+                try:
+                    if proxy.scheme in ("http", "https"):
+                        sock = upstream.connect_proxy(proxy, ctx.connect_timeout)
+                    else:
+                        sock = upstream.tunnel(proxy, host, port, ctx.connect_timeout)
+                    ctx.note_success(proxy)
+                except upstream.UpstreamError as exc:
+                    ctx.note_failure(proxy, str(exc))
+                    ctx.count("errors")
+                    last_error = str(exc)
+                    tried.add(proxy.key)
+                    continue
+            elif not ctx.enabled or ctx.direct_fallback:
+                try:
+                    sock = socket.create_connection((host, port), timeout=ctx.connect_timeout)
+                    ctx.count("direct")
+                except OSError as exc:
+                    last_error = str(exc)
+                    continue
             else:
-                request = _compose(
+                break
+
+            if proxy is not None and proxy.scheme in ("http", "https"):
+                request_head = _compose(method, target, version, header_lines)
+            else:
+                request_head = _compose(
                     method, _origin_form(parts), version, _origin_headers(header_lines)
                 )
-        elif ctx.direct_fallback or not ctx.enabled:
-            try:
-                upstream_sock = socket.create_connection((host, port), timeout=ctx.connect_timeout)
-                ctx.count("direct")
-            except OSError as exc:
-                _send(client, 502, f"direct connect failed: {exc}\n")
-                return
-            request = _compose(
-                method, _origin_form(parts), version, _origin_headers(header_lines)
-            )
-        else:
-            _send(client, 502, "no upstream exit available\n")
-            return
 
-        try:
-            upstream_sock.sendall(request)
-            if remainder:
-                upstream_sock.sendall(remainder)
-        except OSError as exc:
-            upstream_sock.close()
-            if proxy is not None:
-                ctx.note_failure(proxy, str(exc))
-            ctx.count("errors")
-            _send(client, 502, "upstream write failed\n")
-            return
-
-        if proxy is not None:
-            self._relay_http(client, upstream_sock, proxy)
-        else:
-            lifetime = ctx.tunnel_lifetime
-            deadline = time.monotonic() + lifetime if lifetime > 0 else None
-            _relay(client, upstream_sock, deadline)
-
-    def _relay_http(
-        self, client: socket.socket, upstream_sock: socket.socket, proxy: upstream.Proxy
-    ) -> None:
-        """Relay a plain-HTTP response, reading the status line first."""
-        ctx: GatewayContext = self.server.ctx  # type: ignore[attr-defined]
-        try:
-            upstream_sock.settimeout(ctx.connect_timeout)
-            head = b""
-            while b"\r\n\r\n" not in head and len(head) < MAX_HEAD:
-                chunk = upstream_sock.recv(4096)
-                if not chunk:
-                    break
-                head += chunk
-            status = 0
-            first = head.split(b"\r\n", 1)[0].decode("latin-1", "replace")
-            pieces = first.split(" ")
-            if len(pieces) >= 2:
+            if not replayable:
+                # Streaming body: one attempt only, those bytes are not ours.
                 try:
-                    status = int(pieces[1])
-                except ValueError:
-                    status = 0
-            if status:
-                ctx.note_status(proxy, status)
-            if head:
+                    sock.sendall(request_head)
+                    if remainder:
+                        sock.sendall(remainder)
+                except OSError as exc:
+                    sock.close()
+                    ctx.count("errors")
+                    if proxy is not None:
+                        ctx.note_failure(proxy, classify(exc))
+                    last_error = str(exc)
+                    continue
+                if proxy is not None:
+                    ctx.count("proxied")
+                    ctx.note_request(proxy)
+                _relay(client, sock, idle_timeout=ctx.tunnel_lifetime or None)
+                return
+
+            try:
+                sock.sendall(request_head)
+                if body:
+                    sock.sendall(body)
+            except OSError as exc:
+                sock.close()
+                ctx.count("errors")
+                if proxy is not None:
+                    ctx.note_failure(proxy, f"write {classify(exc)}")
+                    tried.add(proxy.key)
+                last_error = str(exc)
+                continue
+
+            if proxy is not None:
+                ctx.count("proxied")
+                ctx.note_request(proxy)
+
+            try:
+                status, head, leftover = read_response_head(sock, ctx.head_timeout)
+            except OSError as exc:
+                sock.close()
+                ctx.count("errors")
+                if proxy is not None:
+                    ctx.note_failure(proxy, classify(exc))
+                    tried.add(proxy.key)
+                last_error = str(exc)
+                continue
+
+            if not head:
+                # The exit accepted the connection and closed without a byte.
+                sock.close()
+                ctx.count("errors")
+                with ctx.lock:
+                    ctx.stats["early_resets"] = ctx.stats.get("early_resets", 0) + 1
+                if proxy is not None:
+                    ctx.note_failure(proxy, "closed without response")
+                    tried.add(proxy.key)
+                last_error = "closed without response"
+                continue
+
+            if (
+                status
+                and ctx.retry.wants_status(status)
+                and attempt < attempts
+                and ctx.retry.may_replay(method, status)
+            ):
+                with ctx.lock:
+                    ctx.stats["retries"] = ctx.stats.get("retries", 0) + 1
+                    ctx.stats["replays"] = ctx.stats.get("replays", 0) + 1
+                # Keep the response we are discarding: if every exit refuses,
+                # the client gets the provider's real error, not a 502.
+                last_response = head + leftover + _drain(sock)
+                if proxy is not None:
+                    if status in ctx.rotate_on_status:
+                        ctx.note_status(proxy, status)
+                    else:
+                        ctx.note_failure(proxy, f"http {status}")
+                sock.close()
+                continue
+
+            try:
                 client.sendall(head)
-        except OSError:
-            upstream_sock.close()
+                if leftover:
+                    client.sendall(leftover)
+            except OSError:
+                sock.close()
+                return
+            _relay(client, sock, idle_timeout=ctx.tunnel_lifetime or None)
             return
-        lifetime = ctx.tunnel_lifetime
-        deadline = time.monotonic() + lifetime if lifetime > 0 else None
-        _relay(client, upstream_sock, deadline)
+
+        if last_response:
+            try:
+                client.sendall(last_response)
+            except OSError:
+                pass
+            return
+        detail = f": {last_error}" if last_error else ""
+        _send(client, 502, f"no upstream exit available{detail}\n")
+
+
+def refresh_pool(ctx: "GatewayContext") -> int:
+    """Rebuild the exit file from the public feeds, keeping operator entries.
+
+    The validator runs offline in eight chunks and only exits that answer an
+    HTTPS probe with a real egress IP reach the pool. Lines the operator typed
+    survive the rebuild; lines the previous refresh generated do not.
+    """
+    from pathlib import Path
+
+    base = os.path.dirname(os.path.abspath(ctx.store.file_path))
+    os.environ["IVYINF_POOL_DIR"] = base
+    from .net import pool_refresh
+
+    pool_refresh.BASE = Path(base)
+    pool_refresh.OUT_TXT = Path(base) / "proxies_rotating.txt"
+    pool_refresh.OUT_FAST = Path(base) / "proxies_rotating_fast.txt"
+    pool_refresh.OUT_JSON = Path(base) / "proxies_rotating.json"
+    pool_refresh.CHUNK_DIR = Path(base) / ".pool_chunks"
+
+    previous = set()
+    try:
+        for line in pool_refresh.OUT_TXT.read_text("utf-8", "ignore").splitlines():
+            text = line.strip()
+            if text and not text.startswith("#"):
+                previous.add(text)
+    except OSError:
+        previous = set()
+
+    started = time.time()
+    ctx.refresh_state = {"running": True, "started": started, "result": None}
+    ctx.events.add("refresh", "pool refresh started")
+    try:
+        count = pool_refresh.cycle(pool_refresh.SOURCES)
+    except Exception as exc:  # noqa: BLE001 - the route must answer
+        ctx.refresh_state = {"running": False, "started": started, "finished": time.time(), "result": 0, "error": str(exc)}
+        ctx.events.add("error", f"pool refresh failed: {exc}")
+        raise
+
+    entries = []
+    try:
+        meta = json.loads(pool_refresh.OUT_JSON.read_text("utf-8"))
+        entries = [item for item in meta.get("entries") or [] if item.get("proxy")]
+    except (OSError, ValueError):
+        entries = []
+
+    if not entries:
+        ctx.refresh_state = {"running": False, "started": started, "finished": time.time(), "result": 0, "candidates": count}
+        ctx.events.add("refresh", f"no verified exit in {count} candidates; pool unchanged")
+        return 0
+
+    operator = []
+    try:
+        with open(ctx.store.file_path, "r", encoding="utf-8", errors="ignore") as handle:
+            for line in handle:
+                text = line.strip()
+                if not text or text.startswith("#"):
+                    continue
+                if text in previous:
+                    continue
+                operator.append(text)
+    except OSError:
+        operator = []
+
+    verified = []
+    seen = set()
+    for item in entries:
+        url = str(item["proxy"])
+        scheme = url.split("://", 1)[0].lower() if "://" in url else "http"
+        if scheme in ("socks", "socks5h"):
+            scheme = "socks5"
+        if scheme not in ("http", "https", "socks5"):
+            # socks4 is valid on the wire but not an exit this gateway speaks.
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        verified.append(url)
+
+    header = "# IVY INF exit pool - rebuilt by the free-feed validator\n"
+    with open(ctx.store.file_path, "w", encoding="utf-8") as handle:
+        handle.write(header + "\n".join(operator + verified) + "\n")
+
+    ctx.pool.replace(ctx.store.load())
+    adopted = ctx.pool.seed(entries)
+    exits = len({str(item.get("egress_ip")) for item in entries if item.get("egress_ip")})
+    ctx.refresh_state = {
+        "running": False,
+        "started": started,
+        "finished": time.time(),
+        "result": len(verified),
+        "candidates": count,
+        "exits": exits,
+    }
+    ctx.events.add(
+        "refresh",
+        f"pool rebuilt: {len(verified)} verified, {exits} exits, "
+        f"{len(operator)} kept, {adopted} seeded, {time.time() - started:.1f}s",
+    )
+    return len(verified)
 
 
 class GatewayServer(socketserver.ThreadingTCPServer):
