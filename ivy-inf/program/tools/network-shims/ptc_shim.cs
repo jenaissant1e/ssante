@@ -153,14 +153,16 @@ internal static class PtcShim
 
         foreach (uint pid in victims)
         {
-            try
-            {
-                Process p = Process.GetProcessById((int)pid);
-                Log("killing stale ptc pid=" + pid);
-                try { p.Kill(); } catch (Exception ex) { Log("kill err: " + ex.Message); }
-                p.WaitForExit(5000);
+            Process p = null;
+            try { p = Process.GetProcessById((int)pid); }
+            catch { continue; }
+            if (p.HasExited) { try { p.Dispose(); } catch { } continue; }
+            Log("killing stale ptc pid=" + pid);
+            try { p.Kill(); } catch (Exception ex) {
+                try { if (!p.HasExited) Log("kill err: " + ex.Message); } catch { }
             }
-            catch (Exception ex) { Log("kill pid=" + pid + ": " + ex.Message); }
+            try { p.WaitForExit(5000); } catch { }
+            try { p.Dispose(); } catch { }
         }
     }
 }

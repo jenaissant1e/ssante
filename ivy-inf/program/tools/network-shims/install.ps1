@@ -32,6 +32,20 @@ function Test-Busy([string]$path) {
   } catch { return $true }
 }
 
+# Returns a one-line "pid=X name=Y" string for every process whose module is
+# the given exe, or "" when none found. Lets the operator see what to stop.
+function Get-Holders([string]$path) {
+  if (-not (Test-Path $path)) { return "" }
+  try {
+    $full = (Resolve-Path -LiteralPath $path).Path.ToLowerInvariant()
+    $holders = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+      $_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant() -eq $full
+    }
+    if (-not $holders) { return "" }
+    return ($holders | ForEach-Object { "pid=$($_.ProcessId) $($_.Name)" }) -join ", "
+  } catch { return "" }
+}
+
 function Install-Shim([string]$dir, [string]$name, [string]$shimSrc) {
   $exe   = Join-Path $dir "$name.exe"
   $real  = Join-Path $dir "$name-real.exe"
@@ -43,11 +57,15 @@ function Install-Shim([string]$dir, [string]$name, [string]$shimSrc) {
   if ($alreadyShim -and -not $Reinstall) { Write-Host "  skip $name (shim already installed)"; return }
 
   if (Test-Busy $exe) {
-    Write-Host "  skip $name — in use; stop the running process first"
+    $who = Get-Holders $exe
+    $tail = if ($who) { " (held by $who)" } else { "" }
+    Write-Host "  skip $name (in use$tail)"
     return
   }
   if (Test-Busy $real) {
-    Write-Host "  skip $name — $name-real.exe in use; stop the running process first"
+    $who = Get-Holders $real
+    $tail = if ($who) { " (held by $who)" } else { "" }
+    Write-Host "  skip $name ($name-real.exe in use$tail)"
     return
   }
 
@@ -63,8 +81,8 @@ function Restore-Shim([string]$dir, [string]$name) {
   $exe  = Join-Path $dir "$name.exe"
   $real = Join-Path $dir "$name-real.exe"
   if (-not (Test-Path $real)) { Write-Host "  skip $name (no $real to restore)"; return }
-  if (Test-Busy $exe)  { Write-Host "  skip $name — $exe in use"; return }
-  if (Test-Busy $real) { Write-Host "  skip $name — $real in use"; return }
+  if (Test-Busy $exe)  { $who = Get-Holders $exe;  $t = if ($who) { " (held by $who)" } else { "" }; Write-Host "  skip $name ($exe in use$t)"; return }
+  if (Test-Busy $real) { $who = Get-Holders $real; $t = if ($who) { " (held by $who)" } else { "" }; Write-Host "  skip $name ($real in use$t)"; return }
   Remove-Item $exe -Force -ErrorAction SilentlyContinue
   Move-Item $real $exe -Force
   Write-Host "  restored $name -> $exe"
@@ -96,7 +114,9 @@ foreach ($t in $targets) {
       if ($alreadyShim -and -not $Reinstall) {
         Write-Host "  skip psiphon-tunnel-core (shim already installed)"
       } elseif ((Test-Busy $exe) -or (Test-Busy $real)) {
-        Write-Host "  skip psiphon-tunnel-core (in use)"
+        $who = (Get-Holders $exe), (Get-Holders $real) | Where-Object { $_ } | Select-Object -First 1
+        $tail = if ($who) { " (held by $who)" } else { "" }
+        Write-Host "  skip psiphon-tunnel-core (in use$tail)"
       } else {
         if (-not $alreadyShim) {
           if (-not (Test-Path $bak)) { Copy-Item $exe $bak -Force }

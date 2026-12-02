@@ -226,14 +226,18 @@ internal static class TorShim
 
         foreach (uint pid in victims)
         {
-            try
-            {
-                Process p = Process.GetProcessById((int)pid);
-                Log("killing stale tor pid=" + pid + " exe=" + SafeMainModule(p));
-                try { p.Kill(); } catch (Exception ex) { Log("kill err: " + ex.Message); }
-                p.WaitForExit(5000);
+            Process p = null;
+            try { p = Process.GetProcessById((int)pid); }
+            catch { /* already gone (likely killed by its parent shim's Job) */ continue; }
+            if (p.HasExited) { try { p.Dispose(); } catch { } continue; }
+            Log("killing stale tor pid=" + pid + " exe=" + SafeMainModule(p));
+            try { p.Kill(); } catch (Exception ex) {
+                // Access denied often means Windows killed the process between
+                // our WMI scan and the Kill() call. Only log if it is still alive.
+                try { if (!p.HasExited) Log("kill err: " + ex.Message); } catch { }
             }
-            catch (Exception ex) { Log("kill pid=" + pid + " err: " + ex.Message); }
+            try { p.WaitForExit(5000); } catch { }
+            try { p.Dispose(); } catch { }
         }
     }
 
