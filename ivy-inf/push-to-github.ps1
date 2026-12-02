@@ -12,14 +12,18 @@
 param(
   [string]$Repo = "https://github.com/jenaissant1e/ssante.git",
   [string]$Upstream = "https://github.com/justvoiden/IV.git",
-  [string]$WorkDir = (Join-Path $PSScriptRoot "build\ssante"),
+  [string]$WorkDir = (Join-Path $PSScriptRoot "build\Ivy-Infinite"),
   [string]$Token = $env:GH_TOKEN,
   [switch]$Force,
   [switch]$BuildProgram,
   [switch]$NoPush
 )
 
-$ErrorActionPreference = "Stop"
+# Native exes (git, tar) write progress and status to stderr. Under
+# $ErrorActionPreference = "Stop" PowerShell 5.1 wraps each stderr line as an
+# ErrorRecord and halts the script mid-clone. Every & git call below checks
+# $LASTEXITCODE itself, so "Continue" is safe here.
+$ErrorActionPreference = "Continue"
 
 function Step([string]$Text) { Write-Host "`n== $Text" -ForegroundColor Cyan }
 function Fail([string]$Text) { throw $Text }

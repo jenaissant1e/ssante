@@ -51,6 +51,18 @@ internal static class TorShim
                 return 2;
             }
 
+            for (int i = 0; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (a == "--version" || a == "-h" || a == "--help" ||
+                    a == "--list-torrc-options" || a == "--list-deprecated-options" ||
+                    a == "--library-versions" || a == "--hash-password" ||
+                    a == "--keygen" || a == "--dump-config" || a == "--verify-config")
+                {
+                    return RunPassthrough(realExe, args);
+                }
+            }
+
             string torrcPath = null;
             for (int i = 0; i < args.Length - 1; i++)
             {
@@ -127,6 +139,29 @@ internal static class TorShim
             try { Console.Error.WriteLine("tor-shim fatal: " + ex); } catch { }
             Log("fatal: " + ex);
             return 1;
+        }
+    }
+
+    static int RunPassthrough(string realExe, string[] args)
+    {
+        ProcessStartInfo psi = new ProcessStartInfo();
+        psi.FileName = realExe;
+        psi.Arguments = JoinArgs(args);
+        psi.UseShellExecute = false;
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.CreateNoWindow = true;
+        using (Process child = new Process())
+        {
+            child.StartInfo = psi;
+            child.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) Console.Out.WriteLine(e.Data); };
+            child.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) Console.Error.WriteLine(e.Data); };
+            if (!child.Start()) return 3;
+            child.BeginOutputReadLine();
+            child.BeginErrorReadLine();
+            child.WaitForExit();
+            child.WaitForExit(500);
+            return child.ExitCode;
         }
     }
 
