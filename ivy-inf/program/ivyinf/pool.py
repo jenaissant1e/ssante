@@ -176,7 +176,6 @@ class ProxyPool:
                     current=self._proxies[chosen].key,
                     count=self.rotation_count,
                 )
-            self._note_recent(self._proxies[chosen].key, count)
             return self._proxies[chosen]
 
     def _note_recent(self, key: str, pool_size: int) -> None:
@@ -184,6 +183,15 @@ class ProxyPool:
         self._recent.append(key)
         if len(self._recent) > window:
             del self._recent[: len(self._recent) - window]
+
+    def note_used(self, proxy: Proxy) -> None:
+        """Record that traffic actually left through this exit.
+
+        Selection alone is not use: the rotation timer and rejected picks would
+        otherwise fill the recency window with exits that carried nothing.
+        """
+        with self._lock:
+            self._note_recent(proxy.key, len(self._proxies))
 
     def candidates(self) -> List[Tuple[Proxy, Health]]:
         with self._lock:

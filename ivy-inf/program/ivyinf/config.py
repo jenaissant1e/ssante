@@ -118,7 +118,7 @@ def load_config(path: Optional[str] = None, create: bool = True) -> Dict[str, ob
         if os.path.exists(file_path):
             with open(file_path, "r", encoding="utf-8") as handle:
                 for line_no, raw in enumerate(handle, 1):
-                    line = raw.strip()
+                    line = raw.lstrip("\ufeff").strip()
                     if not line or line.startswith("#"):
                         continue
                     try:

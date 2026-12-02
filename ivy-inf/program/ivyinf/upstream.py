@@ -128,7 +128,8 @@ def parse_proxy_lines(lines: Iterable[str]) -> List[Proxy]:
     """Parse a whole file, skipping blank lines and ``#`` comments."""
     out: List[Proxy] = []
     for raw in lines:
-        line = raw.strip()
+        # A UTF-8 BOM from a Windows editor turns the first comment into a host.
+        line = raw.lstrip("\ufeff").strip()
         if not line or line.startswith("#"):
             continue
         try:

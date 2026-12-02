@@ -319,6 +319,7 @@ class GatewayContext:
 
     def note_success(self, proxy: upstream.Proxy) -> None:
         self.router.note_success(proxy)
+        self.pool.note_used(proxy)
 
     def note_status(self, proxy: upstream.Proxy, status: int) -> None:
         if status in self.rotate_on_status:
@@ -1144,7 +1145,10 @@ def _refresh_pool_locked(ctx: "GatewayContext") -> int:
 
 
 class GatewayServer(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
+    # No SO_REUSEADDR.  With it on, a second gateway binds the same port, the
+    # last binder wins, and the first becomes a process that is alive but never
+    # accepts -- the app then sees ECONNREFUSED against a port it owns.
+    allow_reuse_address = False
     daemon_threads = True
 
     def __init__(self, address: Tuple[str, int], context: GatewayContext) -> None:

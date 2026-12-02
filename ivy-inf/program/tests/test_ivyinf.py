@@ -46,6 +46,12 @@ class ParsingTests(unittest.TestCase):
         second = parse_proxy("http://203.0.113.9:8080/")
         self.assertEqual(first.key, second.key)
 
+    def test_utf8_bom_is_not_a_host(self):
+        body = io.StringIO("\ufeff# operator\nhttp://203.0.113.7:8080\n")
+        proxies = parse_proxy_lines(body)
+        self.assertEqual(len(proxies), 1)
+        self.assertEqual(proxies[0].host, "203.0.113.7")
+
     def test_lines_skip_socks4_and_garbage(self):
         body = io.StringIO(
             "# comment\n"
