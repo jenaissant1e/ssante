@@ -70,3 +70,12 @@ secrets/
 *.log
 *.blockmap
 *.nsis.7z
+
+# ivyinf build and scratch
+*.bak*
+*.i64
+__pycache__/
+*.pyc
+ivy-inf/program/dist/
+ivy-inf/program/build/
+ivy-inf/program/*.spec.bak
