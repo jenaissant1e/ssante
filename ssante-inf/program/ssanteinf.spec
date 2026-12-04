@@ -1,5 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec: one ssanteinf.exe with the dashboard embedded."""
+"""PyInstaller spec: one ssanteinf executable with the dashboard embedded."""
+
+import sys
 
 block_cipher = None
 
@@ -28,7 +30,7 @@ exe = EXE(
     a.datas,
     [],
     name="ssanteinf",
-    icon="ssanteinf.ico",
+    icon="ssanteinf.ico" if sys.platform == "win32" else None,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

@@ -1,0 +1,166 @@
+name: Build macOS
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (defaults to packages/desktop/package.json)"
+        required: false
+        default: ""
+      create_release:
+        description: "Publish/update GitHub Release with macOS artifacts"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: macOS ${{ matrix.arch }} dmg + zip
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            arch: arm64
+            target: darwin-arm64
+          - runner: macos-15-intel
+            arch: x64
+            target: darwin-x64
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve version
+        id: meta
+        run: |
+          set -euo pipefail
+          ver="${{ inputs.version }}"
+          if [ -z "$ver" ]; then
+            if [ "$GITHUB_REF_TYPE" = "tag" ] && [[ "$GITHUB_REF_NAME" =~ ^v(.+)$ ]]; then
+              ver="${BASH_REMATCH[1]}"
+            else
+              ver="$(python3 -c 'import json; print(json.load(open("packages/desktop/package.json"))["version"])')"
+            fi
+          fi
+          tag="v$ver"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Building SSANTE INF $ver ($tag)"
+
+      - name: Install dependencies
+        run: bun install --no-progress
+
+      - name: Build ssanteinf gateway
+        working-directory: ssante-inf/program
+        env:
+          PYTHONPATH: .
+        run: |
+          set -euo pipefail
+          python3 -m pip install --upgrade pip pyinstaller
+          python3 -m ssanteinf.selftest
+          python3 -m PyInstaller --clean --noconfirm ssanteinf.spec
+          mkdir -p ../../packages/desktop/resources/network/ssanteinf
+          install -m 755 dist/ssanteinf ../../packages/desktop/resources/network/ssanteinf/ssanteinf
+
+      - name: Prepare network resources
+        working-directory: packages/desktop
+        env:
+          OPENCODE_TARGET: ${{ matrix.target }}
+        run: bun run script/network-dependencies.ts
+
+      - name: Build CLI
+        env:
+          OPENCODE_CHANNEL: prod
+          OPENCODE_TARGET: ${{ matrix.target }}
+          OPENCODE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          bun run --cwd packages/cli build -- --single --skip-web-ui
+          if [ "${{ matrix.target }}" = "darwin-x64" ] && [ -x packages/cli/dist/cli-darwin-x64/bin/opencode ]; then
+            rm -rf packages/cli/dist/cli-darwin-x64-baseline
+            cp -R packages/cli/dist/cli-darwin-x64 packages/cli/dist/cli-darwin-x64-baseline
+          fi
+
+      - name: Build desktop
+        env:
+          OPENCODE_CHANNEL: prod
+          OPENCODE_TARGET: ${{ matrix.target }}
+          OPENCODE_VERSION: ${{ steps.meta.outputs.version }}
+        run: bun run --cwd packages/desktop build
+
+      - name: Package macOS app
+        working-directory: packages/desktop
+        env:
+          OPENCODE_CHANNEL: prod
+          OPENCODE_TARGET: ${{ matrix.target }}
+          OPENCODE_VERSION: ${{ steps.meta.outputs.version }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          set -euo pipefail
+          bun x electron-builder --mac "--${{ matrix.arch }}" --publish never \
+            --config electron-builder.config.ts \
+            "-c.productName=SSANTE INF" \
+            "-c.mac.identity=null"
+
+      - name: Stage release artifacts
+        run: |
+          set -euo pipefail
+          ver="${{ steps.meta.outputs.version }}"
+          arch="${{ matrix.arch }}"
+          out="dist/release"
+          mkdir -p "$out"
+          shopt -s nullglob
+          found=0
+          for f in packages/desktop/dist/*.dmg packages/desktop/dist/*.zip; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              *.dmg) name="SSANTE-INF-Setup-$ver-$arch.dmg" ;;
+              *.zip) name="SSANTE-INF-$ver-$arch.zip" ;;
+              *) continue ;;
+            esac
+            cp "$f" "$out/$name"
+            found=1
+          done
+          [ "$found" = 1 ] || { echo "no dmg/zip produced" >&2; exit 1; }
+          (cd "$out" && shasum -a 256 * > "SHA256SUMS-$arch.txt")
+          ls -lah "$out"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SSANTE-INF-${{ steps.meta.outputs.version }}-${{ matrix.arch }}
+          path: dist/release/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: SSANTE ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            dist/release/SSANTE-INF-Setup-${{ steps.meta.outputs.version }}-${{ matrix.arch }}.dmg
+            dist/release/SSANTE-INF-${{ steps.meta.outputs.version }}-${{ matrix.arch }}.zip
+            dist/release/SHA256SUMS-${{ matrix.arch }}.txt

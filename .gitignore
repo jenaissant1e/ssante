@@ -79,3 +79,6 @@ __pycache__/
 ivy-inf/program/dist/
 ivy-inf/program/build/
 ivy-inf/program/*.spec.bak
+ssante-inf/program/dist/
+ssante-inf/program/build/
+ssante-inf/program/*.spec.bak

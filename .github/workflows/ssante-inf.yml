@@ -13,7 +13,20 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: ssanteinf-windows-x64
+            path: ssante-inf/program/dist/ssanteinf.exe
+          - os: macos-14
+            artifact: ssanteinf-macos-arm64
+            path: ssante-inf/program/dist/ssanteinf
+          - os: macos-15-intel
+            artifact: ssanteinf-macos-x64
+            path: ssante-inf/program/dist/ssanteinf
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: ssante-inf/program
@@ -29,13 +42,13 @@ jobs:
           PYTHONPATH: .
         run: python -m ssanteinf.selftest
 
-      - name: Build ssanteinf.exe
+      - name: Build ssanteinf
         run: |
           python -m pip install --upgrade pip pyinstaller
           python -m PyInstaller --clean --noconfirm ssanteinf.spec
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ssanteinf-windows-x64
-          path: ssante-inf/program/dist/ssanteinf.exe
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
           if-no-files-found: error

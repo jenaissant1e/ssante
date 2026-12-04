@@ -113,12 +113,15 @@ const getBase = (appId: string): Configuration => {
         to: "",
         filter: ["opencode-cli", "opencode-cli.exe", "opencode-cli.version"],
       },
-      ...(target.os === "win32" && target.cpu === "x64"
+      ...(target.os === "win32" || target.os === "darwin"
         ? [
             {
               from: "resources/network",
               to: "network",
-              filter: ["**/*", "!tor-bundle.tar.gz"],
+              filter:
+                target.os === "darwin"
+                  ? ["ssanteinf/**/*", "ivyinf/**/*", "tor/**/*", "data/**/*", "docs/**/*"]
+                  : ["**/*", "!tor-bundle.tar.gz"],
             },
           ]
         : []),

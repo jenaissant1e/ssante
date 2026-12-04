@@ -1,25 +1,25 @@
 <div align="center">
-<img src="ivy-inf/brand/ivyinf-logo-256.png" width="112" alt="IVY">
+<img src="ssante-inf/brand/ssanteinf-logo-256.png" width="112" alt="IVY">
 
 <h1>IVY INFINITE</h1>
 
-<p><strong>A privacy-first Windows coding agent.<br>
+<p><strong>A privacy-first Windows and macOS coding agent.<br>
 No telemetry. No usage wall. A different exit every request.</strong></p>
 
 <p>
-<img src="https://img.shields.io/badge/platform-Windows%20x64-FF6A00?style=flat-square&labelColor=111111" alt="Windows x64">
+<img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-FF6A00?style=flat-square&labelColor=111111" alt="Windows and macOS">
 <img src="https://img.shields.io/badge/version-1.1.1-FF6A00?style=flat-square&labelColor=111111" alt="1.1.1">
 <img src="https://img.shields.io/badge/base-OpenCode%202.4.1-FF6A00?style=flat-square&labelColor=111111" alt="OpenCode 2.4.1">
 <img src="https://img.shields.io/badge/telemetry-none-FF6A00?style=flat-square&labelColor=111111" alt="No telemetry">
 <img src="https://img.shields.io/badge/license-MIT-FF6A00?style=flat-square&labelColor=111111" alt="MIT">
 </p>
 
-<img src="ivy-inf/brand/ivyinf-banner-1280.png" width="100%" alt="IVY INFINITE">
+<img src="ssante-inf/brand/ssanteinf-banner-1280.png" width="100%" alt="IVY INFINITE">
 </div>
 
 ## What this is
 
-IVY INFINITE is a fork of [OpenCode](https://github.com/anomalyco/opencode) rebuilt for Windows with the outbound path under your control. Every provider request can leave through a rotating residential exit, a SOCKS5 tunnel, Tor or Psiphon. The session survives the moment a free-tier provider says no.
+IVY INFINITE is a fork of [OpenCode](https://github.com/anomalyco/opencode) rebuilt for Windows and macOS with the outbound path under your control. Every provider request can leave through a rotating residential exit, a SOCKS5 tunnel, Tor or Psiphon. The session survives the moment a free-tier provider says no.
 
 | Layer | What you get |
 |---|---|
@@ -117,7 +117,7 @@ The installer carries the CLI, the gateway binary and the network resources. No 
 
 ## Build
 
-**Prerequisites** — [Bun](https://bun.sh) 1.4+, Windows x64. Go is only needed to rebuild `vpngate-proxy`.
+**Prerequisites** — [Bun](https://bun.sh) 1.4+, Python 3.12+ for the gateway, and either Windows x64 or macOS 13+ (Apple Silicon or Intel). Go is only needed to rebuild `vpngate-proxy`.
 
 ```powershell
 git clone https://github.com/jenaissant1e/ssante
@@ -142,7 +142,30 @@ bun run pack
 
 Installer output: `dist/desktop/opencode-desktop-win-x64.exe`.
 
-Network binaries (`tor`, `psiphon`, `ivyinf`) are fetched into `packages/desktop/resources/network/` by:
+### macOS
+
+Build the DMG and ZIP for the current Mac:
+
+```bash
+cd ssante-inf
+./build-desktop.sh
+```
+
+Artifacts land in `~/Downloads`:
+
+- `SSANTE-INF-Setup-<version>-arm64.dmg` (Apple Silicon)
+- `SSANTE-INF-Setup-<version>-x64.dmg` (Intel)
+- matching `.zip` builds
+
+The script builds the `ssanteinf` gateway with PyInstaller, the CLI for the host architecture, the Electron app, and an unsigned DMG/ZIP. If macOS quarantines the unsigned bundle:
+
+```bash
+xattr -cr "/Applications/SSANTE INF.app"
+```
+
+For a Developer ID-signed build, set `CSC_LINK` / `CSC_KEY_PASSWORD` and drop `-c.mac.identity=null` from the script. The `Build macOS` GitHub Actions workflow builds both architectures on tags. Tor and the SSANTE INF gateway are bundled; Psiphon remains Windows-only in this build.
+
+Network binaries (`tor`, `psiphon`, `ssanteinf`) are fetched into `packages/desktop/resources/network/` by:
 
 ```powershell
 cd packages/desktop

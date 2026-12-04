@@ -115,9 +115,18 @@ up after the first one is killed.
 
 ## Build
 
+Windows:
+
 ```
 powershell -File build.ps1
 ```
 
-Produces `dist/ssanteinf.exe`. The desktop app launches it with the `gateway`
-subcommand and a config path.
+macOS and Linux:
+
+```bash
+./build.sh
+./build.sh --no-install
+```
+
+Produces `dist/ssanteinf.exe` on Windows and `dist/ssanteinf` elsewhere. The
+desktop app launches it with the `gateway` subcommand and a config path.

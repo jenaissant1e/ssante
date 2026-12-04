@@ -2,10 +2,10 @@ import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { lookup } from "node:dns/promises"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer as createHttpServer, request as httpRequest, type Server as HttpServer } from "node:http"
 import { createConnection, createServer as createNetServer, isIP, isIPv6, type AddressInfo } from "node:net"
-import { networkInterfaces, tmpdir } from "node:os"
+import { homedir, networkInterfaces } from "node:os"
 import { dirname, join } from "node:path"
 import { promisify } from "node:util"
 import { sharedEgress } from "@opencode/util/egress"
@@ -55,6 +55,7 @@ export function resolveNetworkResources(): string | undefined {
     const localAppData = process.env.LOCALAPPDATA
     if (localAppData) {
       candidates.push(
+        join(localAppData, "Programs", "SSANTE INF", "resources", "network"),
         join(localAppData, "Programs", "IVY INF", "resources", "network"),
         join(localAppData, "Programs", "Ivy", "resources", "network"),
         join(localAppData, "Programs", "IV", "resources", "network"),
@@ -65,11 +66,32 @@ export function resolveNetworkResources(): string | undefined {
       candidates.push(join(programFiles, "Ivy", "resources", "network"))
     }
   }
+  if (process.platform === "darwin") {
+    // Electron passes OPENCODE_NETWORK_RESOURCES from process.resourcesPath, but the
+    // bundled CLI and a manually installed .app also need a filesystem fallback.
+    candidates.push(
+      join(execDir, "..", "Resources", "network"),
+      join(homedir(), "Applications", "SSANTE INF.app", "Contents", "Resources", "network"),
+      "/Applications/SSANTE INF.app/Contents/Resources/network",
+      join(homedir(), "Applications", "IVY INF.app", "Contents", "Resources", "network"),
+      "/Applications/IVY INF.app/Contents/Resources/network",
+    )
+  }
   return candidates.find((dir) => existsSync(dir))
 }
 
+function appDataDir() {
+  if (process.platform === "win32") {
+    return process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local")
+  }
+  if (process.platform === "darwin") {
+    return join(homedir(), "Library", "Application Support")
+  }
+  return process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config")
+}
+
 function appNetworkDir(...segments: string[]) {
-  return join(process.env.LOCALAPPDATA ?? tmpdir(), "Ivy", "network", ...segments)
+  return join(appDataDir(), "Ivy", "network", ...segments)
 }
 
 /** Reserve an ephemeral free TCP port on 127.0.0.1 for a spawned local proxy. */
@@ -395,20 +417,25 @@ function probeGatewayStatus(port: number, timeoutMs = 1_000): Promise<boolean> {
 
 async function startIvyInf(signal?: AbortSignal): Promise<ManagedDaemon> {
   const resources = resolveNetworkResources()
-  const name = process.platform === "win32" ? "ivyinf.exe" : "ivyinf"
+  const names = process.platform === "win32" ? ["ssanteinf.exe", "ivyinf.exe"] : ["ssanteinf", "ivyinf"]
+  // Prefer the copy shipped inside the app over a stale one in the user data dir.
+  // ssanteinf is the current name; ivyinf stays as the fallback for older bundles.
   const binary =
+    process.env.OPENCODE_SSANTEINF_BINARY ??
     process.env.OPENCODE_IVYINF_BINARY ??
-    [appNetworkDir("ivyinf", name), ...(resources ? [join(resources, "ivyinf", name)] : [])].find((p) =>
-      existsSync(p),
-    ) ??
-    appNetworkDir("ivyinf", name)
+    [
+      ...(resources ? [join(resources, "ssanteinf", names[0]), join(resources, "ivyinf", names[1])] : []),
+      ...names.map((name) => appNetworkDir("ssanteinf", name)),
+    ].find((p) => existsSync(p)) ??
+    appNetworkDir("ssanteinf", names[0])
   if (!existsSync(binary)) {
     throw new Error(
-      `IVY INF binary not found at ${binary}. Build the IVY INF program, or set OPENCODE_IVYINF_BINARY.`,
+      `SSANTE INF binary not found at ${binary}. Build the SSANTE INF program, or set OPENCODE_SSANTEINF_BINARY.`,
     )
   }
+  if (process.platform !== "win32") await chmod(binary, 0o755).catch(() => undefined)
 
-  const dataDir = appNetworkDir("ivyinf")
+  const dataDir = appNetworkDir("ssanteinf")
   await mkdir(dataDir, { recursive: true })
   const configPath = join(dataDir, "config.json")
   if (!existsSync(configPath)) {
