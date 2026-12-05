@@ -271,6 +271,13 @@ export function createActiveSessionRegion(input: {
 
       if (!sessionID || event.data.sessionID !== sessionID) return
 
+      // A reset through the active exit is retried by the provider loop on the same socket.
+      // Rotate before the retry so the next attempt leaves through a different address.
+      const message = (event.data.error as { message?: string }).message ?? ""
+      if (/ECONNRESET|socket connection was closed|EPIPE|UND_ERR_SOCKET/i.test(message)) {
+        void egress.refresh().catch(() => undefined)
+      }
+
       if (
         autoRenewEnabled() &&
         (type === "provider.free-limit" || type === "provider.go-limit") &&
