@@ -7,7 +7,7 @@
 No telemetry. No usage wall. A different exit every request.</strong></p>
 
 <p>
-<img src="https://img.shields.io/badge/platform-Windows%20x64-FF6A00?style=flat-square&labelColor=111111" alt="Windows x64">
+<img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-FF6A00?style=flat-square&labelColor=111111" alt="Windows and macOS">
 <img src="https://img.shields.io/badge/version-1.1.1-FF6A00?style=flat-square&labelColor=111111" alt="1.1.1">
 <img src="https://img.shields.io/badge/base-OpenCode%202.4.1-FF6A00?style=flat-square&labelColor=111111" alt="OpenCode 2.4.1">
 <img src="https://img.shields.io/badge/telemetry-none-FF6A00?style=flat-square&labelColor=111111" alt="No telemetry">
@@ -19,7 +19,7 @@ No telemetry. No usage wall. A different exit every request.</strong></p>
 
 ## What this is
 
-IVY INFINITE is a fork of [OpenCode](https://github.com/anomalyco/opencode) rebuilt for Windows with the outbound path under your control. Every provider request can leave through a rotating residential exit, a SOCKS5 tunnel, Tor or Psiphon. The session survives the moment a free-tier provider says no.
+IVY INFINITE is a fork of [OpenCode](https://github.com/anomalyco/opencode) rebuilt for Windows and macOS with the outbound path under your control. Every provider request can leave through a rotating residential exit, a SOCKS5 tunnel, Tor or Psiphon. The session survives the moment a free-tier provider says no.
 
 | Layer | What you get |
 |---|---|
@@ -113,11 +113,22 @@ sha256  357c44457f9716b848a8ec62dcf371a8a9239f10ca29d6f211d7a857ed5a7a08
 
 The installer carries the CLI, the gateway binary and the network resources. No first-run download.
 
+**macOS 13+, Apple Silicon or Intel, unsigned DMG/ZIP.**
+
+The macOS build is produced by `ivy-inf/build-desktop.sh` (or the `Build macOS` GitHub Actions workflow on a tag):
+
+```
+IVY-INF-Setup-<version>-arm64.dmg
+IVY-INF-Setup-<version>-x64.dmg
+```
+
+The bundle carries the same CLI, `ivyinf` gateway and Tor resources. It is not notarized; see the macOS build section below for the Gatekeeper step.
+
 ---
 
 ## Build
 
-**Prerequisites** — [Bun](https://bun.sh) 1.4+, Windows x64. Go is only needed to rebuild `vpngate-proxy`.
+**Prerequisites** — [Bun](https://bun.sh) 1.4+, Python 3.12+ for the IVY INF gateway, and either Windows x64 or macOS 13+ (Apple Silicon or Intel). Go is only needed to rebuild `vpngate-proxy`.
 
 ```powershell
 git clone https://github.com/jenaissant1e/ssante
@@ -142,12 +153,39 @@ bun run pack
 
 Installer output: `dist/desktop/opencode-desktop-win-x64.exe`.
 
-Network binaries (`tor`, `psiphon`, `ivyinf`) are fetched into `packages/desktop/resources/network/` by:
+### macOS
 
-```powershell
+Build the DMG and ZIP for the current Mac:
+
+```bash
+cd ivy-inf
+./build-desktop.sh
+```
+
+Artifacts land in `~/Downloads`:
+
+- `IVY-INF-Setup-<version>-arm64.dmg` (Apple Silicon)
+- `IVY-INF-Setup-<version>-x64.dmg` (Intel)
+- matching `.zip` builds
+
+The script builds the `ivyinf` gateway with PyInstaller, the CLI for the host architecture, the Electron app, and an unsigned DMG/ZIP. On first launch macOS may quarantine the unsigned bundle:
+
+```bash
+xattr -cr "/Applications/IVY INF.app"
+```
+
+For a Developer ID-signed build, set `CSC_LINK` / `CSC_KEY_PASSWORD` and drop `-c.mac.identity=null` from the script. Notarization is not wired into this fork yet.
+
+The GitHub Actions workflow `.github/workflows/build-macos.yml` builds both architectures on tags.
+
+Network binaries (`tor`, `ivyinf`) are fetched into `packages/desktop/resources/network/` by:
+
+```bash
 cd packages/desktop
 bun run script/network-dependencies.ts
 ```
+
+The script selects the Tor Expert Bundle for the host platform (Windows x64, macOS arm64 or macOS x64) and bundles the matching `ivyinf` binary.
 
 ---
 
@@ -163,7 +201,7 @@ packages/
   server/      the service — egress-service, provider transport
   util/        shared helpers, egress router
 ivy-inf/
-  program/     gateway source, PyInstaller spec
+  program/     gateway source, PyInstaller spec, build.sh / build.ps1
   brand/       logo, banner, social card, renderer
   toolchain/   standalone proxy and IPv6 utilities
 ```

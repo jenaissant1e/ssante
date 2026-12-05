@@ -41,6 +41,7 @@ legal-drafts-private/
 
 # Ivy bundled binary assets, build outputs, and local caches
 packages/desktop/resources/network/
+packages/desktop/resources/cli-tools/
 packages/desktop/resources/opencode-cli.exe
 packages/desktop/resources/opencode-cli
 packages/desktop/resources/opencode-cli.version

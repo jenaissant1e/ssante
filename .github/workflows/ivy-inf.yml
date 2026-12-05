@@ -13,7 +13,20 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: ivyinf-windows-x64
+            path: ivy-inf/program/dist/ivyinf.exe
+          - os: macos-14
+            artifact: ivyinf-macos-arm64
+            path: ivy-inf/program/dist/ivyinf
+          - os: macos-15-intel
+            artifact: ivyinf-macos-x64
+            path: ivy-inf/program/dist/ivyinf
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: ivy-inf/program
@@ -29,13 +42,13 @@ jobs:
           PYTHONPATH: .
         run: python -m ivyinf.selftest
 
-      - name: Build ivyinf.exe
+      - name: Build ivyinf
         run: |
           python -m pip install --upgrade pip pyinstaller
           python -m PyInstaller --clean --noconfirm ivyinf.spec
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ivyinf-windows-x64
-          path: ivy-inf/program/dist/ivyinf.exe
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
           if-no-files-found: error

@@ -676,15 +676,16 @@ type ManagedMode = "tor" | "ivinf\"""",
 NETWORK_DEPS = '''import { $ } from "bun"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { copyFile, mkdir } from "node:fs/promises"
+import { chmod, copyFile, mkdir } from "node:fs/promises"
 import path from "node:path"
 import { getCurrentCli } from "./utils"
 
 // Only portable userspace binaries and geo-IP data enter the bundle.
+// Windows: Tor Expert Bundle + ivyinf.exe. macOS: Tor Expert Bundle (x86_64/aarch64) + ivyinf.
 // No MSI installs, Windows services, or TUN drivers are used.
 const cli = getCurrentCli()
-if (cli.os !== "win32" || cli.cpu !== "x64") {
-  throw new Error(`Bundled network dependencies currently target windows-x64 only, not ${cli.target}`)
+if (!((cli.os === "win32" && cli.cpu === "x64") || cli.os === "darwin")) {
+  throw new Error(`Bundled network dependencies target windows-x64 or macOS, not ${cli.target}`)
 }
 
 const root = path.resolve(import.meta.dir, "../resources/network")
@@ -703,30 +704,47 @@ async function fetchVerified(url: string, dest: string, expectedSha256: string, 
   }
 }
 
-// 1. Tor Expert Bundle (tor.exe + pluggable_transports: snowflake/lyrebird/obfs4)
+// 1. Tor Expert Bundle: tor + pluggable transports + geo-IP data.
 const torArchive = path.join(root, "tor-bundle.tar.gz")
-await fetchVerified(
-  "https://archive.torproject.org/tor-package-archive/torbrowser/15.0.26/tor-expert-bundle-windows-x86_64-15.0.26.tar.gz",
-  torArchive,
-  "c1988c701de2f24f7d098d1d6d7f507b58f27740d097f29c246e0524d639b252",
-  "Tor expert bundle",
-)
+if (cli.os === "win32") {
+  await fetchVerified(
+    "https://archive.torproject.org/tor-package-archive/torbrowser/15.0.26/tor-expert-bundle-windows-x86_64-15.0.26.tar.gz",
+    torArchive,
+    "c1988c701de2f24f7d098d1d6d7f507b58f27740d097f29c246e0524d639b252",
+    "Tor expert bundle (Windows x64)",
+  )
+} else {
+  const arch = cli.cpu === "arm64" ? "aarch64" : "x86_64"
+  const sha =
+    cli.cpu === "arm64"
+      ? "a3febb6179152b0b4f56a0f5cc57bf5cc8ecef7db35e7c3e9d5a044c8158c26c"
+      : "e1ae4d4a734d28bb590839188511deb3cebc26fcbce9df66d01b2c452060fe95"
+  await fetchVerified(
+    `https://archive.torproject.org/tor-package-archive/torbrowser/15.0.26/tor-expert-bundle-macos-${arch}-15.0.26.tar.gz`,
+    torArchive,
+    sha,
+    `Tor expert bundle (macOS ${cli.cpu})`,
+  )
+}
 await $`tar -xf ${torArchive} tor data/geoip data/geoip6 docs`.cwd(root)
 
-// 2. IVY INF rotating exit gateway. Built from ivy-inf/program by build.ps1.
+// 2. IVY INF rotating exit gateway. Build it from ivy-inf/program with build.sh (macOS) or build.ps1 (Windows).
 const ivyinfDir = path.join(root, "ivyinf")
 await mkdir(ivyinfDir, { recursive: true })
-const ivyinfExe = path.join(ivyinfDir, "ivyinf.exe")
-if (!existsSync(ivyinfExe)) {
-  const source = process.env.IVYINF_BINARY
+const binaryName = cli.os === "win32" ? "ivyinf.exe" : "ivyinf"
+const binary = path.join(ivyinfDir, binaryName)
+if (!existsSync(binary)) {
+  const built = path.resolve(import.meta.dir, "../../../ivy-inf/program/dist", binaryName)
+  const source = process.env.IVYINF_BINARY ?? (existsSync(built) ? built : undefined)
   if (!source) {
     throw new Error(
-      "IVY INF binary is not bundled. Build ivy-inf/program/build.ps1 and set IVYINF_BINARY to dist\\\\ivyinf.exe.",
+      "IVY INF binary is not bundled. Build ivy-inf/program (build.sh on macOS, build.ps1 on Windows) and set IVYINF_BINARY to the built binary.",
     )
   }
   if (!existsSync(source)) throw new Error(`IVYINF_BINARY does not exist: ${source}`)
-  await copyFile(source, ivyinfExe)
+  await copyFile(source, binary)
 }
+if (cli.os !== "win32") await chmod(binary, 0o755)
 
 console.log(`Portable network dependencies prepared in ${root}`)
 '''
@@ -738,6 +756,13 @@ def patch_desktop() -> None:
         "packages/desktop/electron-builder.config.ts",
         '              filter: ["**/*", "!tor-bundle.tar.gz", "!usque-windows-amd64.zip", "!lantern-headless-x64.msi"],',
         '              filter: ["**/*", "!tor-bundle.tar.gz"],',
+    )
+    # The network bundle is host-specific: Windows ships .exe resources, macOS ships
+    # the Mach-O ivyinf/Tor pair. Bundle the folder on both.
+    edit(
+        "packages/desktop/electron-builder.config.ts",
+        '...(target.os === "win32" && target.cpu === "x64"',
+        '...(target.os === "win32" || target.os === "darwin"',
     )
 
 

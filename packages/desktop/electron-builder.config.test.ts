@@ -16,7 +16,7 @@ const { FileMatcher } = createRequire(import.meta.resolve("electron-builder"))("
 const channels = [
   { channel: "dev", appId: "ai.opencode.desktop.dev", feed: "dev" },
   { channel: "beta", appId: "ai.opencode.desktop.beta", feed: "beta" },
-  { channel: "prod", appId: "ai.opencode.desktop", feed: "latest" },
+  { channel: "prod", appId: "rocks.iii.desktop", feed: "latest" },
 ] as const
 
 function load(channel: string, target?: string): Configuration {
@@ -141,8 +141,25 @@ test("shared packaging defaults", async () => {
   expect(config.nsis?.include).toBe(include)
   expect(await Bun.file(include).exists()).toBe(true)
   expect(config.files).toContain("!resources/opencode-cli*")
+  const network =
+    process.platform === "win32" || process.platform === "darwin"
+      ? [
+          {
+            from: "resources/network",
+            to: "network",
+            filter:
+              process.platform === "darwin"
+                ? ["ivyinf/**/*", "ssanteinf/**/*", "tor/**/*", "data/**/*", "docs/**/*"]
+                : ["**/*", "!tor-bundle.tar.gz"],
+          },
+        ]
+      : []
   expect(config.extraResources).toEqual([
     { from: "resources/", to: "", filter: ["opencode-cli", "opencode-cli.exe", "opencode-cli.version"] },
+    { from: "resources/cli-tools", to: "cli-tools", filter: ["**/*"] },
+    { from: "../core/node_modules/freebuff", to: "cli-tools/freebuff", filter: ["**/*"] },
+    { from: "../core/node_modules/@qoder-ai/qodercli", to: "cli-tools/qodercli", filter: ["**/*"] },
+    ...network,
   ])
 })
 

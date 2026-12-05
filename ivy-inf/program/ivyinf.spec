@@ -1,5 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec: one ivyinf.exe with the dashboard embedded."""
+"""PyInstaller spec: one ivyinf executable with the dashboard embedded."""
+
+import sys
 
 block_cipher = None
 
@@ -28,7 +30,7 @@ exe = EXE(
     a.datas,
     [],
     name="ivyinf",
-    icon="ivyinf.ico",
+    icon="ivyinf.ico" if sys.platform == "win32" else None,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

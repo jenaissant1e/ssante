@@ -111,13 +111,22 @@ free-limit recovery land on a different address each attempt.
 
 ## Build
 
+Windows:
+
 ```powershell
 .\build.ps1                       # -> dist\ivyinf.exe
 .\build.ps1 -NoInstall            # skip the PyInstaller install
 ```
 
-The fork's desktop packaging reads `IVYINF_BINARY` and copies the exe into
-`packages/desktop/resources/network/ivyinf/ivyinf.exe`.
+macOS and Linux:
+
+```bash
+./build.sh                        # -> dist/ivyinf
+./build.sh --no-install           # skip the PyInstaller install
+```
+
+The fork's desktop packaging reads `IVYINF_BINARY` and copies the host binary into
+`packages/desktop/resources/network/ivyinf/ivyinf` (`ivyinf.exe` on Windows).
 
 ## Failure modes
 

@@ -2,10 +2,10 @@ import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { lookup } from "node:dns/promises"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { createServer as createHttpServer, request as httpRequest, type Server as HttpServer } from "node:http"
 import { createConnection, createServer as createNetServer, isIP, isIPv6, type AddressInfo } from "node:net"
-import { networkInterfaces, tmpdir } from "node:os"
+import { homedir, networkInterfaces } from "node:os"
 import { dirname, join } from "node:path"
 import { promisify } from "node:util"
 import { sharedEgress } from "@opencode/util/egress"
@@ -65,11 +65,30 @@ export function resolveNetworkResources(): string | undefined {
       candidates.push(join(programFiles, "Ivy", "resources", "network"))
     }
   }
+  if (process.platform === "darwin") {
+    // Electron passes OPENCODE_NETWORK_RESOURCES from process.resourcesPath, but the
+    // bundled CLI and a manually installed .app also need a filesystem fallback.
+    candidates.push(
+      join(execDir, "..", "Resources", "network"),
+      join(homedir(), "Applications", "IVY INF.app", "Contents", "Resources", "network"),
+      "/Applications/IVY INF.app/Contents/Resources/network",
+    )
+  }
   return candidates.find((dir) => existsSync(dir))
 }
 
+function appDataDir() {
+  if (process.platform === "win32") {
+    return process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local")
+  }
+  if (process.platform === "darwin") {
+    return join(homedir(), "Library", "Application Support")
+  }
+  return process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config")
+}
+
 function appNetworkDir(...segments: string[]) {
-  return join(process.env.LOCALAPPDATA ?? tmpdir(), "Ivy", "network", ...segments)
+  return join(appDataDir(), "Ivy", "network", ...segments)
 }
 
 /** Reserve an ephemeral free TCP port on 127.0.0.1 for a spawned local proxy. */
@@ -255,8 +274,23 @@ async function startTor(bridges: boolean, country: string | null, signal?: Abort
     throw new Error(`Tor binary not found at ${binary}. Run desktop network-dependencies or set OPENCODE_TOR_BINARY.`)
   }
 
-  const dataDir = appNetworkDir("tor-data")
-  await mkdir(dataDir, { recursive: true })
+  // Tor keeps a lock file inside DataDirectory. A fixed path leaves the next
+  // launch stuck behind a lock held by a tor that outlived its parent, so every
+  // launch gets its own run directory and the previous ones are swept.
+  const dataRoot = appNetworkDir("tor-data")
+  await mkdir(dataRoot, { recursive: true })
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000
+  for (const entry of await readdir(dataRoot, { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory() || !entry.name.startsWith("run-")) continue
+    const stale = join(dataRoot, entry.name)
+    const info = await stat(stale).catch(() => undefined)
+    if (!info || info.mtimeMs > cutoff) continue
+    await rm(stale, { recursive: true, force: true }).catch(() => undefined)
+  }
+  const dataDir = await mkdtemp(join(dataRoot, "run-"))
+  const cleanup = async () => {
+    await rm(dataDir, { recursive: true, force: true }).catch(() => undefined)
+  }
   const httpPort = await allocatePort()
   const socksPort = await allocatePort()
   const controlPort = await allocatePort()
@@ -318,11 +352,13 @@ async function startTor(bridges: boolean, country: string | null, signal?: Abort
         controlPort,
         cookiePath,
         dataDir,
+        cleanup,
       }
     }
     await waitDelay(500, signal)
   }
   child.kill()
+  await cleanup()
   if (signal?.aborted) throw new Error("Tor connection cancelled.")
   throw new Error("Tor did not establish a circuit within 45 seconds.")
 }
@@ -395,13 +431,19 @@ function probeGatewayStatus(port: number, timeoutMs = 1_000): Promise<boolean> {
 
 async function startIvyInf(signal?: AbortSignal): Promise<ManagedDaemon> {
   const resources = resolveNetworkResources()
-  const name = process.platform === "win32" ? "ivyinf.exe" : "ivyinf"
+  const names = process.platform === "win32" ? ["ssanteinf.exe", "ivyinf.exe"] : ["ssanteinf", "ivyinf"]
+  // Prefer the copy shipped inside the app over a stale one left in
+  // %LOCALAPPDATA% by an earlier install. The gateway was renamed to ssanteinf;
+  // ivyinf stays as the fallback for older bundles.
   const binary =
     process.env.OPENCODE_IVYINF_BINARY ??
-    [appNetworkDir("ivyinf", name), ...(resources ? [join(resources, "ivyinf", name)] : [])].find((p) =>
-      existsSync(p),
-    ) ??
-    appNetworkDir("ivyinf", name)
+    [
+      ...(resources
+        ? [join(resources, "ssanteinf", names[0]), join(resources, "ivyinf", names[1])]
+        : []),
+      ...names.map((name) => appNetworkDir("ivyinf", name)),
+    ].find((p) => existsSync(p)) ??
+    appNetworkDir("ivyinf", names[0])
   if (!existsSync(binary)) {
     throw new Error(
       `IVY INF binary not found at ${binary}. Build the IVY INF program, or set OPENCODE_IVYINF_BINARY.`,

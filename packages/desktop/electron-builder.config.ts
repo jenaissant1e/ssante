@@ -114,6 +114,11 @@ const getBase = (appId: string): Configuration => {
         filter: ["opencode-cli", "opencode-cli.exe", "opencode-cli.version"],
       },
       {
+        from: "resources/cli-tools",
+        to: "cli-tools",
+        filter: ["**/*"],
+      },
+      {
         from: "../core/node_modules/freebuff",
         to: "cli-tools/freebuff",
         filter: ["**/*"],
@@ -123,12 +128,15 @@ const getBase = (appId: string): Configuration => {
         to: "cli-tools/qodercli",
         filter: ["**/*"],
       },
-      ...(target.os === "win32" && target.cpu === "x64"
+      ...(target.os === "win32" || target.os === "darwin"
         ? [
             {
               from: "resources/network",
               to: "network",
-              filter: ["**/*", "!tor-bundle.tar.gz"],
+              filter:
+                target.os === "darwin"
+                  ? ["ivyinf/**/*", "ssanteinf/**/*", "tor/**/*", "data/**/*", "docs/**/*"]
+                  : ["**/*", "!tor-bundle.tar.gz"],
             },
           ]
         : []),
