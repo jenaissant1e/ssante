@@ -431,6 +431,9 @@ export class EgressRouter {
           stat.failures++
           this.totalFailures++
           this.totalFailovers++
+          // A reset or closed socket is an exit failure, not an answer. Tell the host so a
+          // rotating gateway picks a new address before the next attempt.
+          await this.onFailover?.({ from: exit, status: 0 })
         }
       }
 

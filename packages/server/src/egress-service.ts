@@ -992,9 +992,12 @@ export class EgressPool {
         status: info.status,
         at: now,
       }
-      if (this.autoRotate429 && (info.status === 429 || info.status === 402) && !info.to) {
+      const quota = info.status === 429 || info.status === 402
+      // Network errors (status 0) rotate too: a reset through the gateway would otherwise
+      // retry the same public exit and surface ECONNRESET again.
+      if ((info.status === 0 || (this.autoRotate429 && quota)) && !info.to) {
         await this.rotateActive().catch(() => undefined)
-        this.router.clearQuota(info.from.url)
+        if (quota) this.router.clearQuota(info.from.url)
       }
     })
 
