@@ -28,6 +28,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { ServerConnection } from "@/runtime/server/registry"
 import { SessionTabAvatarView } from "@/shell/layout/session-tab-avatar"
 import { showToast } from "@/shell/notifications/toast"
+import { IvyUsageBox } from "@/ivy/UsageBox"
 import { sessionLabel } from "@/session/title"
 import { SessionReadMenuItem } from "@/session/session-read-menu-item"
 import { shouldOpenSessionInBackground } from "./open"
@@ -275,6 +276,7 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
         class="relative -mr-3 min-h-[calc(100cqh-64px)] md:min-h-[calc(100cqh-96px)]"
         aria-busy={props.listView.status === "loading"}
       >
+        <IvyUsageBox />
         <Show when={skeleton()}>
           <HomeSessionSkeleton
             visible={props.listView.status === "loading"}

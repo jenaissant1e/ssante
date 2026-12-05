@@ -2457,6 +2457,13 @@ export type UsageLocalInfo = {
   sessionsWithUsage: number
   backups: string
   recent?: UsageLocalRecent | undefined
+  history?: Array<{
+    day: string
+    tokens: number
+    requests: number
+    cost: number
+    models: Array<{ model: string; tokens: number; requests: number }>
+  }> | undefined
 }
 
 export type SessionInboxMove = {

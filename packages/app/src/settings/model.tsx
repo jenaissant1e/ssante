@@ -7,6 +7,7 @@ import { timelinePresets, type TimelineCategory, type TimelineDetail } from "@op
 import { persisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
 import { usePlatform } from "@/runtime/platform/platform"
+import { IVY_DEFAULTS, type IvySettings } from "@/ivy/settings"
 import { ScopedKey, type ServerScope } from "@/runtime/server/scope"
 import { uuid } from "@opencode/util/uuid"
 import {
@@ -227,6 +228,35 @@ const rulesSchema = Persistence.struct({
   presets: Persistence.array(rulesPresetSchema),
 })
 
+const ivySchema = Persistence.struct({
+  enabled: Schema.Boolean,
+  bg: Schema.Literals(["aurora", "wallpaper", "off"]),
+  fit: Schema.Literals(["cover", "contain", "center", "tile"]),
+  pos: Schema.Literals(["top", "center", "bottom"]),
+  dim: Schema.Number,
+  wallBlur: Schema.Number,
+  bright: Schema.Number,
+  sat: Schema.Number,
+  glass: Schema.Number,
+  blur: Schema.Number,
+  glow: Schema.Number,
+  accent: Schema.Literals(["cobalt", "iris", "cyan", "amber", "rose", "mono"]),
+  bubble: Schema.Literals(["neon", "tidal", "cosmic", "obsidian"]),
+  mascots: Schema.Boolean,
+  mascotPick: Persistence.array(Schema.String),
+  efColors: Schema.Literals(["inferno", "sunset", "violet", "ocean", "toxic", "sakura", "gold", "heat", "rainbow"]),
+  ringColors: Schema.Literals(["match", "aurora", "inferno", "sunset", "violet", "ocean", "toxic", "sakura", "gold", "heat", "rainbow"]),
+  ringMode: Schema.Literals(["spin", "pulse", "still"]),
+  liveCounter: Schema.Boolean,
+  motion: Schema.Boolean,
+  usageBox: Schema.Boolean,
+  usageTab: Schema.Literals(["overview", "models", "daily"]),
+  usageRange: Schema.Literals(["7d", "30d", "all"]),
+  usageProject: Schema.String,
+  wallpaper: Persistence.optional(Schema.String),
+  wallpaperName: Persistence.optional(Schema.String),
+})
+
 export const settingsSchema = Persistence.struct({
   general: generalSchema,
   // Owned by the details plugin, which copies it out once; kept so settings rewrites cannot drop it first.
@@ -240,6 +270,7 @@ export const settingsSchema = Persistence.struct({
   notifications: notificationsSchema,
   sounds: soundsSchema,
   rules: Persistence.optional(rulesSchema),
+  ivy: ivySchema,
 })
 
 function storedTimelineCategory(category: TimelineCategory) {
@@ -370,6 +401,7 @@ export const defaultSettings: Settings = {
     interfaceEnabled: true,
   },
   rules: { presets: [] },
+  ivy: { ...IVY_DEFAULTS, mascotPick: [...IVY_DEFAULTS.mascotPick] },
 }
 
 function withFallback<T>(read: () => T | undefined, fallback: T) {
@@ -713,6 +745,15 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         ),
         setInterfaceEnabled(value: boolean) {
           setStore("sounds", "interfaceEnabled", value)
+        },
+      },
+      ivy: {
+        current: createMemo(() => store.ivy ?? defaultSettings.ivy),
+        set(key: keyof IvySettings, value: IvySettings[keyof IvySettings]) {
+          setStore("ivy", key as never, value as never)
+        },
+        patch(value: Partial<IvySettings>) {
+          setStore("ivy", reconcile({ ...defaultSettings.ivy, ...store.ivy, ...value }))
         },
       },
       rules: {

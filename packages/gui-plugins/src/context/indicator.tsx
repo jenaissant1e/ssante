@@ -1,4 +1,4 @@
-import { Show, createMemo, type ComponentProps, type JSX } from "solid-js"
+import { Show, createEffect, createMemo, createSignal, onCleanup, untrack, type ComponentProps, type JSX } from "solid-js"
 import { ProgressCircle } from "@opencode/ui/progress-circle"
 import { Button } from "@opencode/ui/button"
 import { Menu } from "@opencode/ui/menu"
@@ -59,9 +59,30 @@ export function SessionContextUsage(props: {
       message.tokens.cache.write
 
     return {
+      message,
       total,
+      limit: model?.limit.context ?? null,
       usage: model?.limit.context ? Math.round((total / model.limit.context) * 100) : null,
     }
+  })
+
+  const sessionTotal = createMemo(() =>
+    messages().reduce((sum, message) => {
+      if (message.type !== "assistant" || !message.tokens) return sum
+      return (
+        sum +
+        message.tokens.input +
+        message.tokens.output +
+        message.tokens.reasoning +
+        message.tokens.cache.read +
+        message.tokens.cache.write
+      )
+    }, 0),
+  )
+
+  const busy = createMemo(() => {
+    const message = context()?.message
+    return !!message && !(message.time as { completed?: number }).completed
   })
 
   const tokens = createMemo(() =>
@@ -69,6 +90,36 @@ export function SessionContextUsage(props: {
       .format(context()?.total ?? 0)
       .toLocaleLowerCase(i18n.locale()),
   )
+
+  const compact = (value: number) =>
+    new Intl.NumberFormat(i18n.locale(), { notation: "compact", maximumFractionDigits: 0 })
+      .format(value)
+      .toLocaleLowerCase(i18n.locale())
+
+  // Count up when a reply lands; the settings' Animations switch and the system preference both stop it.
+  const [shown, setShown] = createSignal(0)
+  let frame = 0
+  createEffect(() => {
+    const target = context()?.total ?? 0
+    cancelAnimationFrame(frame)
+    if (
+      document.documentElement.classList.contains("ivyt-motion-off") ||
+      document.documentElement.dataset.motion === "reduce" ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      setShown(target)
+      return
+    }
+    const from = untrack(shown)
+    const started = performance.now()
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - started) / 900)
+      setShown(Math.round(from + (target - from) * (1 - Math.pow(1 - t, 3))))
+      if (t < 1) frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+  })
+  onCleanup(() => cancelAnimationFrame(frame))
 
   // A root session's cost includes its subagent sessions, as in the TUI.
   const spent = createMemo(() => (props.session.id ? props.session.server.data.session.cost(props.session.id) : 0))
@@ -167,11 +218,23 @@ export function SessionContextUsage(props: {
         <Show
           when={variant() === "indicator"}
           fallback={
-            <Tooltip value={ctx.t("usage.toggle")} placement={props.placement ?? "top"}>
+            <Tooltip
+              placement={props.placement ?? "top"}
+              value={
+                <div class="flex flex-col gap-0.5 text-[12px] leading-4">
+                  <span>
+                    Context {(context()?.total ?? 0).toLocaleString(i18n.locale())}
+                    {context()?.limit ? ` of ${context()!.limit!.toLocaleString(i18n.locale())}` : ""} tok
+                  </span>
+                  <span>Session total {sessionTotal().toLocaleString(i18n.locale())} tok</span>
+                  <span>{busy() ? "Generating…" : "Live token counter"}</span>
+                </div>
+              }
+            >
               <Button
                 type="button"
                 variant="ghost-muted"
-                class="group shrink-0"
+                class="group shrink-0 ivyt-live-host"
                 style={{ padding: "0 6px", color: "var(--v2-text-text-faint)" }}
                 onClick={openContext}
                 aria-expanded={layout.state(`${ctx.id}:main`, props.session) === "visible"}
@@ -186,6 +249,15 @@ export function SessionContextUsage(props: {
                     </span>
                     <span>{cost()}</span>
                   </Show>
+                </span>
+                <span class="ivyt-live" classList={{ busy: busy(), warn: (context()?.usage ?? 0) >= 80 }}>
+                  <i class="lv-dot" />
+                  <span class="lv-num">{shown().toLocaleString(i18n.locale())}</span>
+                  <span class="lv-u">tok</span>
+                  <span class="lv-bar">
+                    <i style={{ width: `${Math.min(100, context()?.usage ?? 0)}%` }} />
+                  </span>
+                  <span class="lv-sum">Σ {compact(sessionTotal())}</span>
                 </span>
               </Button>
             </Tooltip>

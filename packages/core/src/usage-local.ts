@@ -184,6 +184,50 @@ export function recent(db: Database.Interface["db"]) {
     )
 }
 
+/** Daily totals for the last `days`, grouped by model; the home usage box reads this. */
+export function history(db: Database.Interface["db"], days = 30) {
+  const cutoff = Date.now() - Math.max(1, days) * 86_400_000
+  return db
+    .all(
+      sql.raw(
+        `SELECT date(time_created / 1000, 'unixepoch', 'localtime') AS day,
+                COALESCE(json_extract(data, '$.model.id'), json_extract(data, '$.modelID'), 'unknown') AS model,
+                COUNT(*) AS requests,
+                COALESCE(SUM(COALESCE(json_extract(data, '$.tokens.input'), 0)
+                  + COALESCE(json_extract(data, '$.tokens.output'), 0)
+                  + COALESCE(json_extract(data, '$.tokens.reasoning'), 0)
+                  + COALESCE(json_extract(data, '$.tokens.cache.read'), 0)
+                  + COALESCE(json_extract(data, '$.tokens.cache.write'), 0)), 0) AS tokens,
+                COALESCE(SUM(COALESCE(json_extract(data, '$.cost'), 0)), 0) AS cost
+           FROM session_message
+          WHERE type = 'assistant'
+            AND time_created >= ${cutoff}
+          GROUP BY day, model
+          ORDER BY day`,
+      ),
+    )
+    .pipe(
+      Effect.map((rows): UsageLocalSchema.Daily[] => {
+        const byDay = new Map<string, UsageLocalSchema.Daily>()
+        for (const raw of rows as Array<Record<string, unknown>>) {
+          const day = typeof raw.day === "string" ? raw.day : ""
+          if (!day) continue
+          const model = typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : "unknown"
+          const entry = byDay.get(day) ?? { day, tokens: 0, requests: 0, cost: 0, models: [] }
+          const tokens = num(raw.tokens)
+          const requests = num(raw.requests)
+          entry.tokens += tokens
+          entry.requests += requests
+          entry.cost += num(raw.cost)
+          entry.models.push({ model, tokens, requests })
+          byDay.set(day, entry)
+        }
+        return [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day))
+      }),
+      Effect.catch(() => Effect.succeed([] as UsageLocalSchema.Daily[])),
+    )
+}
+
 /** Sessions whose counters are non-zero, the number a `counters` reset changes. */
 export function sessionsWithUsage(db: Database.Interface["db"]) {
   return db

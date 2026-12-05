@@ -21,6 +21,7 @@ import { createTitlebarHistory } from "./history"
 import { TitlebarTabStrip } from "@/shell/titlebar/tab-strip"
 import { createPinnedLeading, PinMenuItems, PinnedArea, PinsProvider, usePins } from "@/shell/titlebar/pinned-area"
 import { macVerticalTrafficLights, SidebarToggle } from "@/shell/sidebar-toggle"
+import { IvyThemeButton } from "@/ivy/ThemeButton"
 import { SidebarInbox } from "@/shell/titlebar/inbox"
 import { SidebarCustomized, type SidebarStripGrouping } from "@/shell/titlebar/sidebar-customized"
 import { RecentSessions } from "@/shell/titlebar/recent-sessions"
@@ -777,6 +778,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                           {homeButton()}
                           <Show when={!settings.appearance.navigationPrototype()}>{searchButton()}</Show>
                         </div>
+                        <IvyThemeButton />
                       </Show>
 
                       <Show

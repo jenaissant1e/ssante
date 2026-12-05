@@ -1,4 +1,4 @@
-import { createMemo, createSignal, on, onCleanup, For, Show } from "solid-js"
+import { createMemo, createSignal, createUniqueId, on, onCleanup, For, Show } from "solid-js"
 import type { JSX } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { checksum } from "@opencode/util/encode"
@@ -59,7 +59,7 @@ function RawMessage(props: {
   time: (value: number | undefined) => string
 }) {
   return (
-    <Accordion.Item value={props.message.id}>
+    <Accordion.Item value={props.message.id} class="ivyt-raw-card" data-role={props.message.type}>
       <StickyAccordionHeader>
         <Accordion.Trigger>
           <div class="flex items-center justify-between gap-2 w-full">
@@ -205,6 +205,35 @@ export default function SessionContextTab(props: { session: MountedSession }) {
     { label: "stats.sessionCreated", value: () => formatter().time(info()?.time.created) },
     { label: "stats.lastActivity", value: () => formatter().time(context()?.message.time.created) },
   ] satisfies { label: string; value: () => JSX.Element }[]
+
+  const gradientID = createUniqueId()
+  const ring = 2 * Math.PI * 34
+  const heroPercent = () => Math.max(0, Math.min(100, context()?.usage ?? 0))
+  const tokenTiles = createMemo(() => {
+    const tokens = context()?.tokens
+    return [
+      { key: "in", label: "Input", value: tokens?.input ?? 0 },
+      { key: "cr", label: "Cache read", value: tokens?.cache.read ?? 0 },
+      { key: "cw", label: "Cache write", value: tokens?.cache.write ?? 0 },
+      { key: "out", label: "Output", value: tokens?.output ?? 0 },
+      { key: "rs", label: "Reasoning", value: tokens?.reasoning ?? 0 },
+    ]
+  })
+  const plainStats = () =>
+    stats.filter(
+      (stat) =>
+        ![
+          "stats.provider",
+          "stats.model",
+          "stats.limit",
+          "stats.totalTokens",
+          "stats.usage",
+          "stats.inputTokens",
+          "stats.outputTokens",
+          "stats.reasoningTokens",
+          "stats.cacheTokens",
+        ].includes(stat.label),
+    )
 
   const [exportState, setExportState] = createSignal(createSessionExportState())
   const exportControllers = new Map<number, AbortController>()
@@ -392,10 +421,90 @@ export default function SessionContextTab(props: { session: MountedSession }) {
         })
       }
     >
-      <div data-slot="session-usage-content" class="px-4 pt-4 pb-6 flex flex-col gap-6 md:px-6 md:pb-10 md:gap-10">
-        <div class="grid grid-cols-1 @[32rem]:grid-cols-2 gap-4">
-          <For each={stats}>
-            {(stat) => <Show when={stat.value()}>{(value) => <Stat label={ctx.t(stat.label)} value={value()} />}</Show>}
+      <div data-slot="session-usage-content" data-ivyt-ctx class="px-4 pt-4 pb-6 flex flex-col gap-6 md:px-6 md:pb-10 md:gap-10">
+        <div class="ivyt-ctxhero">
+          <div class="hr-top">
+            <div class="hr-ring">
+              <svg viewBox="0 0 80 80" aria-hidden="true">
+                <defs>
+                  <linearGradient id={gradientID} x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="var(--ivyt-rc1, #e0261b)" />
+                    <stop offset="55%" stop-color="var(--ivyt-rc3, #ff7a1a)" />
+                    <stop offset="100%" stop-color="var(--ivyt-rc4, #ffd04a)" />
+                  </linearGradient>
+                </defs>
+                <circle class="bg" cx="40" cy="40" r="34" />
+                <circle
+                  class="fg"
+                  cx="40"
+                  cy="40"
+                  r="34"
+                  stroke={`url(#${gradientID})`}
+                  stroke-dasharray={String(ring)}
+                  stroke-dashoffset={String(ring * (1 - heroPercent() / 100))}
+                />
+              </svg>
+              <div class="pc">
+                <b>{heroPercent() < 1 && heroPercent() > 0 ? "<1" : Math.round(heroPercent())}%</b>
+                <span>context</span>
+              </div>
+            </div>
+            <div class="hr-info">
+              <div class="hr-model">{modelLabel()}</div>
+              <div class="hr-sub">
+                {providerLabel()} · {info()?.title ?? props.session.id ?? "Session"}
+              </div>
+              <div class="hr-tok">
+                <b>{formatter().number(context()?.total)}</b>
+                <span>{context()?.limit ? ` / ${formatter().number(context()!.limit)} tokens` : " tokens"}</span>
+              </div>
+            </div>
+          </div>
+          <div class="hr-bar">
+            <For each={tokenTiles()}>
+              {(tile) => (
+                <i
+                  class={`seg-${tile.key}`}
+                  style={{
+                    "flex-basis": `${context()?.total ? (tile.value / context()!.total!) * 100 : 0}%`,
+                  }}
+                  title={`${tile.label}: ${formatter().number(tile.value)}`}
+                />
+              )}
+            </For>
+          </div>
+          <div class="hr-legend">
+            <For each={tokenTiles()}>
+              {(tile) => (
+                <span class={`lg ${tile.value ? "" : "zero"}`}>
+                  <i class={`seg-${tile.key}`} />
+                  {tile.label} <b>{formatter().number(tile.value)}</b>
+                  <em>{context()?.total ? ((tile.value / context()!.total!) * 100).toFixed(1) : "0.0"}%</em>
+                </span>
+              )}
+            </For>
+          </div>
+        </div>
+
+        <div class="ivyt-ctx-tiles">
+          <For each={plainStats()}>
+            {(stat) => (
+              <Show when={stat.value()}>
+                {(value) => (
+                  <div class="ivyt-tile">
+                    <Stat label={ctx.t(stat.label)} value={value()} />
+                  </div>
+                )}
+              </Show>
+            )}
+          </For>
+          <For each={tokenTiles()}>
+            {(tile) => (
+              <div class="ivyt-tile" data-token={tile.key}>
+                <div class="lbl">{tile.label}</div>
+                <div class="val">{formatter().number(tile.value)}</div>
+              </div>
+            )}
           </For>
         </div>
 

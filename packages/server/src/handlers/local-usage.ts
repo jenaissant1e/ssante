@@ -30,8 +30,9 @@ export const LocalUsageHandler = HttpApiBuilder.group(Api, "localUsage", (handle
           const counters = yield* UsageLocal.counters(db)
           const sessionsWithUsage = yield* UsageLocal.sessionsWithUsage(db)
           const recent = yield* UsageLocal.recent(db)
+          const history = yield* UsageLocal.history(db)
 
-          return { counters, sessionsWithUsage, backups, recent }
+          return { counters, sessionsWithUsage, backups, recent, history }
         }),
       )
       .handle(

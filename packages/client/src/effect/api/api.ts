@@ -3156,6 +3156,13 @@ export type ExperimentalLocalUsageLocalOutput = {
         }>
       }
     | undefined
+  readonly history?: ReadonlyArray<{
+    readonly day: string
+    readonly tokens: number
+    readonly requests: number
+    readonly cost: number
+    readonly models: ReadonlyArray<{ readonly model: string; readonly tokens: number; readonly requests: number }>
+  }>
 }
 export type ExperimentalLocalUsageLocalOperation<E = never> = () => Effect.Effect<ExperimentalLocalUsageLocalOutput, E>
 

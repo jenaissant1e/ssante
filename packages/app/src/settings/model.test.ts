@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { timelinePresets } from "@opencode/session-ui/timeline/detail"
 import { Persistence } from "@/runtime/persistence/schema"
+import { IVY_DEFAULTS } from "@/ivy/settings"
 import {
   settingsSchema,
   settingsPersistence,
@@ -129,7 +130,18 @@ describe("settings schema", () => {
         errors: "nope-03",
         interfaceEnabled: true,
       },
+      rules: { presets: [] },
+      ivy: IVY_DEFAULTS,
     })
+  })
+
+  test("fills the IVY defaults for settings saved before the theme existed", () => {
+    const settings = decode({ general: { fontSize: 16 }, ivy: { enabled: false, accent: "rose" } })
+    expect(settings.ivy.enabled).toBe(false)
+    expect(settings.ivy.accent).toBe("rose")
+    expect(settings.ivy.bg).toBe(IVY_DEFAULTS.bg)
+    expect(settings.ivy.mascotPick).toEqual(IVY_DEFAULTS.mascotPick)
+    expect(decode(encode(settings))).toEqual(settings)
   })
 
   test.each(["list", "projects", "customize", "recent", "consolidated"])(

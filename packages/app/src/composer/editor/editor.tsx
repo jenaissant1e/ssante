@@ -32,6 +32,7 @@ import { Tooltip } from "@opencode/ui/tooltip"
 import { AttachmentCard } from "@opencode/session-ui/attachment-card"
 import { useMarkdown } from "@opencode/session-ui/context/markdown"
 import { ProgressCircle } from "@opencode/ui/progress-circle"
+import { IvyEffortSlider } from "@/ivy/EffortSlider"
 import type { Upload } from "../attachments/uploads"
 import { CommentCard, commentCardTarget, quoteTooltip } from "@opencode/session-ui/comment-card"
 import { typeLabel } from "@opencode/session-ui/message-file"
@@ -256,6 +257,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       <form
         ref={composer}
         data-component="composer"
+        data-ivy-composer
         data-dock-border-underlay={props.borderUnderlay ? "true" : undefined}
         class="group/composer relative w-full overflow-clip rounded-xl bg-v2-background-bg-base"
         style={{ height: historyHeight() === undefined ? undefined : `${historyHeight()}px` }}
@@ -519,6 +521,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
                         title={i18n.t("ui.promptInput.chooseVariant")}
                         keybind={["Shift", "Mod", "D"]}
                         control={control}
+                        effort
                         class={control.current() === "default" ? "composer-variant-default" : undefined}
                       />
                     </Show>
@@ -1097,6 +1100,8 @@ function pointerFocusReturn() {
 function ComposerEditorConfiguredSelect(props: {
   mobileDrawer?: boolean
   fitMenuToOptions?: boolean
+  /** Render the model-variant options as the IVY effort slider. */
+  effort?: boolean
   title: string
   keybind?: string[]
   control: ComposerSelectControl
@@ -1112,6 +1117,7 @@ function ComposerEditorConfiguredSelect(props: {
       fitMenuToOptions={props.fitMenuToOptions}
       title={props.title}
       class={props.class}
+      effort={props.effort}
       keybind={props.control.keybind?.() ?? props.keybind}
       options={props.control.options()}
       current={current()}
@@ -1129,6 +1135,8 @@ function ComposerEditorSelect(props: {
   mobileDrawer?: boolean
   /** Size the menu to its longest option instead of the shared 160px minimum, with room before the check. */
   fitMenuToOptions?: boolean
+  /** Replace the radio list with the native effort slider. */
+  effort?: boolean
   title: string
   keybind?: string[]
   options: ComposerOption[]
@@ -1196,19 +1204,30 @@ function ComposerEditorSelect(props: {
                 onCloseAutoFocus={focus.onCloseAutoFocus}
                 class={props.fitMenuToOptions ? "!min-w-0" : undefined}
               >
-                <Menu.RadioGroup value={props.current} onChange={props.onSelect}>
-                  <For each={props.options}>
-                    {(option) => (
-                      <Menu.RadioItem
-                        value={option.id}
-                        class={props.fitMenuToOptions ? "capitalize !gap-6" : "capitalize"}
-                        closeOnSelect
-                      >
-                        {option.label}
-                      </Menu.RadioItem>
-                    )}
-                  </For>
-                </Menu.RadioGroup>
+                <Show
+                  when={props.effort}
+                  fallback={
+                    <Menu.RadioGroup value={props.current} onChange={props.onSelect}>
+                      <For each={props.options}>
+                        {(option) => (
+                          <Menu.RadioItem
+                            value={option.id}
+                            class={props.fitMenuToOptions ? "capitalize !gap-6" : "capitalize"}
+                            closeOnSelect
+                          >
+                            {option.label}
+                          </Menu.RadioItem>
+                        )}
+                      </For>
+                    </Menu.RadioGroup>
+                  }
+                >
+                  <IvyEffortSlider
+                    levels={props.options.map((option) => option.id)}
+                    value={props.current}
+                    onChange={props.onSelect}
+                  />
+                </Show>
               </Menu.Content>
             </Menu.Portal>
           </Menu>

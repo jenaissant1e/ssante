@@ -14,6 +14,7 @@ import { DialogSelectModel, ModelSelectorDrawer } from "@/providers/models/selec
 import { DialogSelectModelUnpaid } from "@/providers/models/unpaid"
 import { formatKeybind, useCommand } from "@/shell/commands/command"
 import { permissionModes, useSettings, type PermissionMode } from "@/settings/model"
+import { IvyMascots } from "@/ivy/Mascots"
 import { useLanguage } from "@/runtime/i18n/language"
 import type { ComposerModel } from "./model"
 import type { ComposerModelLabel } from "./model-label"
@@ -70,7 +71,8 @@ export function Composer(props: {
 
   return (
     <div class="flex flex-col gap-3">
-      <ComposerEditor
+      <div class="relative">
+        <ComposerEditor
         controller={props.model}
         borderUnderlay={props.borderUnderlay}
         readOnly={props.readOnly}
@@ -149,7 +151,9 @@ export function Composer(props: {
             </Tooltip>
           </div>
         }
-      />
+        />
+        <IvyMascots />
+      </div>
     </div>
   )
 }

@@ -44,6 +44,22 @@ export const Recent = Schema.Struct({
   models: Schema.Array(ModelWindow),
 }).annotate({ identifier: "UsageLocal.Recent" })
 
+export interface DailyModel extends Schema.Schema.Type<typeof DailyModel> {}
+export const DailyModel = Schema.Struct({
+  model: Schema.String,
+  tokens: Count,
+  requests: Count,
+}).annotate({ identifier: "UsageLocal.DailyModel" })
+
+export interface Daily extends Schema.Schema.Type<typeof Daily> {}
+export const Daily = Schema.Struct({
+  day: Schema.String,
+  tokens: Count,
+  requests: Count,
+  cost: Count,
+  models: Schema.Array(DailyModel),
+}).annotate({ identifier: "UsageLocal.Daily" })
+
 /** The counters as they read right now, and where a destructive scope writes its snapshot. */
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 export const Info = Schema.Struct({
@@ -54,6 +70,8 @@ export const Info = Schema.Struct({
   backups: Schema.String,
   /** Rolling 1h / 24h request and token totals plus top per-model breakdown. */
   recent: Schema.optional(Recent),
+  /** Daily totals for the last 30 days, split by model. */
+  history: Schema.optional(Schema.Array(Daily)),
 }).annotate({ identifier: "UsageLocal.Info" })
 
 /** A self-contained copy of the database, readable without the WAL. */
