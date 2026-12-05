@@ -311,9 +311,8 @@ export function getConfig() {
         appId,
         productName: "IV",
         protocols: { name: "IV", schemes: ["opencode"] },
-        // An Icon Composer package compiles to Assets.car, which macOS 26 and later draw the app icon from
-        // (Dock, Finder, system dialogs and the system icon styles). Older macOS keeps using the ICNS.
-        mac: { ...base.mac, icon: "resources/icons/icon.icon" },
+        // This fork ships the ICNS only; an Icon Composer package would live beside it as icon.icon.
+        mac: { ...base.mac, icon: "resources/icons/icon.icns" },
         // The DMG volume icon would otherwise use the same actool-generated ICNS.
         dmg: { icon: "resources/icons/icon.icns" },
         publish: {
