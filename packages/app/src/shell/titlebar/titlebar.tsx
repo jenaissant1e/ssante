@@ -771,7 +771,6 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                       </Show>
                       <Show when={windows() && props.verticalTabs}>
                         <SidebarToggle />
-                        <IvyThemeButton />
                       </Show>
                       <Show when={!mobile() && !props.verticalTabs}>
                         {/* Pulls the first tab's avatar 10px from Search, past the row gap plus the tab's own inset. */}
@@ -779,7 +778,6 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                           {homeButton()}
                           <Show when={!settings.appearance.navigationPrototype()}>{searchButton()}</Show>
                         </div>
-                        <IvyThemeButton />
                       </Show>
 
                       <Show
@@ -1056,9 +1054,12 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                       <Show when={!mobile()}>
                         <div class="flex-1" />
                       </Show>
-                      <Show when={!props.verticalTabs}>
+                      <Show when={!mobile()}>
                         <div class="relative z-20 flex shrink-0 items-center justify-end gap-0 overflow-visible">
-                          <TitlebarItems items={titlebarItems} />
+                          <IvyThemeButton />
+                          <Show when={!props.verticalTabs}>
+                            <TitlebarItems items={titlebarItems} />
+                          </Show>
                         </div>
                       </Show>
                     </div>
