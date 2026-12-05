@@ -1,6 +1,8 @@
 import { For, Show, createMemo, createResource } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServerSDK } from "@/runtime/server/client"
+import { ServerProvider } from "@/runtime/server/current"
+import { useServers } from "@/runtime/server/registry"
 import { useSettings } from "@/settings/model"
 import { IVY_WAR_AND_PEACE_TOKENS, type IvyUsageTab } from "./settings"
 
@@ -13,6 +15,25 @@ const fmt = (value: number) =>
 
 const pct = (value: number, total: number) => (total ? (100 * value) / total : 0)
 const dayText = (day: string) => day.slice(5)
+
+/**
+ * Home renders outside every server's context; enter the current server's context
+ * before the box calls the server SDK.
+ */
+export function IvyUsageBoxHost() {
+  const servers = useServers()
+  const conn = createMemo(() => servers.list.find(servers.current))
+
+  return (
+    <Show when={conn()} keyed>
+      {(server) => (
+        <ServerProvider conn={server}>
+          <IvyUsageBox />
+        </ServerProvider>
+      )}
+    </Show>
+  )
+}
 
 /**
  * Home usage: the same local database counters the settings page reads, queried

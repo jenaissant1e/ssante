@@ -1,4 +1,4 @@
-import type { SessionInfo } from "@opencode/client/promise"
+﻿import type { SessionInfo } from "@opencode/client/promise"
 import { Key } from "@solid-primitives/keyed"
 import {
   children,
@@ -28,7 +28,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { ServerConnection } from "@/runtime/server/registry"
 import { SessionTabAvatarView } from "@/shell/layout/session-tab-avatar"
 import { showToast } from "@/shell/notifications/toast"
-import { IvyUsageBox } from "@/ivy/UsageBox"
+import { IvyUsageBoxHost } from "@/ivy/UsageBox"
 import { sessionLabel } from "@/session/title"
 import { SessionReadMenuItem } from "@/session/session-read-menu-item"
 import { shouldOpenSessionInBackground } from "./open"
@@ -276,7 +276,7 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
         class="relative -mr-3 min-h-[calc(100cqh-64px)] md:min-h-[calc(100cqh-96px)]"
         aria-busy={props.listView.status === "loading"}
       >
-        <IvyUsageBox />
+        <IvyUsageBoxHost />
         <Show when={skeleton()}>
           <HomeSessionSkeleton
             visible={props.listView.status === "loading"}
@@ -929,12 +929,12 @@ function HomeSessionRow(
               disabled={props.isExportingSession(props.server, props.record.session)}
               onSelect={() => props.onExportSession(props.server, props.record.session)}
             >
-              {props.language.t("common.export")}…
+              {props.language.t("common.export")}â€¦
             </Menu.Item>
             <SessionReadMenuItem server={props.server} session={props.record.session} />
             <Menu.Separator />
             <Menu.Item onSelect={() => props.onDeleteSession(props.server, props.record.session)}>
-              {props.language.t("common.delete")}…
+              {props.language.t("common.delete")}â€¦
             </Menu.Item>
           </Menu.Content>
         </Menu.Portal>
@@ -1123,3 +1123,4 @@ function HomeSessionSkeleton(props: { visible: boolean; showProjectName: boolean
     </div>
   )
 }
+
