@@ -26,7 +26,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
+          # GitHub does not offer arm64 macOS runners to private repositories on this plan,
+          # so the arm64 app and CLI are cross-built on the Intel runner.
+          - runner: macos-15-intel
             arch: arm64
             target: darwin-arm64
           - runner: macos-15-intel
