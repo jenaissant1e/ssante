@@ -208,7 +208,14 @@ export function history(db: Database.Interface["db"], days = 30) {
     )
     .pipe(
       Effect.map((rows): UsageLocalSchema.Daily[] => {
-        const byDay = new Map<string, UsageLocalSchema.Daily>()
+        type Day = {
+          day: string
+          tokens: number
+          requests: number
+          cost: number
+          models: Array<{ model: string; tokens: number; requests: number }>
+        }
+        const byDay = new Map<string, Day>()
         for (const raw of rows as Array<Record<string, unknown>>) {
           const day = typeof raw.day === "string" ? raw.day : ""
           if (!day) continue

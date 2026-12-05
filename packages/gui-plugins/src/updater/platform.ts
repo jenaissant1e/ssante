@@ -5,7 +5,7 @@ import type { Platform } from "./machine"
 export const make = Effect.fn("Updater.platform")(function* (_channel: string) {
   return {
     checkForUpdate: Effect.succeed(undefined),
-    stageUpdate: Effect.void,
+    stageUpdate: () => Effect.void,
     installAndRestart: Effect.void,
   } satisfies Platform
 })
