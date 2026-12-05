@@ -18,7 +18,9 @@ export const defaultEnsureTiming: EnsureTiming = {
   requestTimeout: 2_000,
   spawnDelay: 5_000,
   maxSpawnDelay: 30_000,
-  promiseTimeout: 120_000,
+  // A freshly installed 280 MB Windows binary can spend its first minute behind the antivirus
+  // scanner before it prints its first line; 120 s gave up while the server was still booting.
+  promiseTimeout: 300_000,
   stopPollInterval: 50,
   stopPollAttempts: 100,
 }
