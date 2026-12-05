@@ -60,9 +60,12 @@ const EXCEPTIONS: [RegExp, string][] = [
 // Pure black is a token only for video letterboxing (--media-black).
 const scale = new Set([...SCALE.light, ...SCALE.dark, "#000000"])
 
+// Glob returns the host separator on Windows; the exception patterns and the report use `/`.
 const files = (
   await Promise.all(ROOTS.map((root) => Array.fromAsync(new Bun.Glob(`${root}/**/*.css`).scan({ cwd: repo() }))))
-).flat()
+)
+  .flat()
+  .map((file) => file.replaceAll("\\", "/"))
 
 const entries = (
   await Promise.all(
