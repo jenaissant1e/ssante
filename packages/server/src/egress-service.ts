@@ -2,7 +2,7 @@ import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { lookup } from "node:dns/promises"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { createServer as createHttpServer, request as httpRequest, type Server as HttpServer } from "node:http"
 import { createConnection, createServer as createNetServer, isIP, isIPv6, type AddressInfo } from "node:net"
 import { homedir, networkInterfaces } from "node:os"
@@ -458,6 +458,26 @@ async function startIvyInf(signal?: AbortSignal): Promise<ManagedDaemon> {
       configPath,
       JSON.stringify({ ...DEFAULT_IVYINF_CONFIG, proxies_file: join(dataDir, "proxies.txt") }, null, 2),
     )
+  }
+
+  // A fresh install ships no exit list, so the gateway has nothing to rotate and the free-tier
+  // limit is hit on the host's own address every time. Seed public exits once, only when the
+  // user has no exits of their own; an existing pool is never touched.
+  const proxiesPath = join(dataDir, "proxies.txt")
+  const seeded = join(dataDir, ".public-pool-seeded")
+  const current = await readFile(proxiesPath, "utf8").catch(() => "")
+  const hasExits = current.split(/\r?\n/).some((line) => line.trim() && !line.trim().startsWith("#"))
+  if (!hasExits && !existsSync(seeded)) {
+    const [scraped, geonode] = await Promise.all([
+      proxyscrapeServers(40).catch(() => []),
+      geonodeServers(40).catch(() => []),
+    ])
+    const urls = [...new Set([...scraped, ...geonode].map((item) => item.url))]
+    if (urls.length > 0) {
+      const prefix = current.trim() ? current.replace(/\s*$/, "") + "\n" : ""
+      await writeFile(proxiesPath, `${prefix}# public exits seeded by IVY INF\n${urls.join("\n")}\n`)
+      await writeFile(seeded, new Date().toISOString())
+    }
   }
   const port = await allocatePort()
   const child = await spawnAndWait(
