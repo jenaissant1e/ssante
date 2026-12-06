@@ -1,6 +1,7 @@
 
 
-## What this i
+## What this is
+
 
 SSANTE INFINITE is a fork of [OpenCode](https://github.com/anomalyco/opencode) rebuilt for Windows and macOS with the outbound path under your control. Every provider request can leave through a rotating residential exit, a SOCKS5 tunnel, Tor or Psiphon. The session survives the moment a free-tier provider says no.
 
