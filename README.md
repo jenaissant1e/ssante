@@ -1,7 +1,23 @@
+<div align="center">
+<img src="assets/ssante-logo.png" width="112" alt="SSANTE">
 
+<h1>SSANTE INFINITE</h1>
+
+<p><strong>A privacy-first Windows coding agent.<br>
+No telemetry. No usage wall. A different exit every request.</strong></p>
+
+<p>
+<img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-FF2D78?style=flat-square&labelColor=111111" alt="Windows and macOS">
+<img src="https://img.shields.io/badge/version-1.2.4-FF2D78?style=flat-square&labelColor=111111" alt="1.2.4">
+<img src="https://img.shields.io/badge/base-OpenCode%202.4.1-FF2D78?style=flat-square&labelColor=111111" alt="OpenCode 2.4.1">
+<img src="https://img.shields.io/badge/telemetry-none-FF2D78?style=flat-square&labelColor=111111" alt="No telemetry">
+<img src="https://img.shields.io/badge/license-MIT-FF2D78?style=flat-square&labelColor=111111" alt="MIT">
+</p>
+
+<img src="assets/ssante-banner.png" width="100%" alt="SSANTE INFINITE">
+</div>
 
 ## What this is
-
 
 SSANTE INFINITE is a fork of [OpenCode](https://github.com/anomalyco/opencode) rebuilt for Windows and macOS with the outbound path under your control. Every provider request can leave through a rotating residential exit, a SOCKS5 tunnel, Tor or Psiphon. The session survives the moment a free-tier provider says no.
 
@@ -31,7 +47,7 @@ Six modes, selected from the panel or saved as a profile:
 
 | Mode | Path | Identity |
 |---|---|---|
-| `ivinf` | IVY INF gateway, local HTTP proxy | Rotating residential pool |
+| `ivinf` | SSANTE INFINITE gateway, local HTTP proxy | Rotating residential pool |
 | `ipvanish` | IPVanish SOCKS5 | Datacenter, stable |
 | `psiphon` | Psiphon console client, tunnelled | Psiphon network |
 | `tor` | Tor, optional bridges | Tor exit |
@@ -46,7 +62,7 @@ Six modes, selected from the panel or saved as a profile:
 
 ---
 
-## IVY INF gateway
+## SSANTE INFINITE gateway
 
 The gateway lives in [`ivy-inf/`](ivy-inf/). It is a local HTTP proxy with a validated pool and a rotation cursor.
 
@@ -57,7 +73,7 @@ The gateway lives in [`ivy-inf/`](ivy-inf/). It is a local HTTP proxy with a val
 - **Toolchain** — `proxy_check`, `rotator`, `ipv6_rotator`, `pool_refresh`, bundled beside the binary and reachable as subcommands.
 
 ```powershell
-ivyinf --version              # IVY INF 1.1.0
+ivyinf --version              # SSANTE INFINITE
 ivyinf rotator --help         # SOCKS5 + HTTP rotator
 ivyinf refresh --help         # rebuild and rank the pool
 ivyinf ipv6 --status          # adapter and prefix report
@@ -86,13 +102,13 @@ What replaced them: local session usage tracking, one-click session revival and 
 
 ## Install
 
-**Windows x64, signed NSIS installer.**
+**Windows x64, NSIS installer.**
 
 Download: [iii.rocks/app](https://iii.rocks/app/) · checksums: [SHA256SUMS.txt](https://iii.rocks/downloads/SHA256SUMS.txt)
 
 ```
-IVY-INF-Setup-1.1.1-x64.exe
-sha256  357c44457f9716b848a8ec62dcf371a8a9239f10ca29d6f211d7a857ed5a7a08
+SSANTE-INF-Setup-1.2.4-x64.exe
+sha256  0577089594b34e908ca92ba78745a8c6fd2d88e29a5dc13845a3b87aa03af4c4
 ```
 
 The installer carries the CLI, the gateway binary and the network resources. No first-run download.
@@ -111,14 +127,12 @@ bun install
 # 1. CLI
 cd packages/cli
 bun run script/build.ts --single
-Copy-Item -Recurse -Force dist\cli-windows-x64 dist\cli-windows-x64-baseline
 
 # 2. Desktop
 cd ..\desktop
 $env:OPENCODE_CHANNEL = "prod"
-$env:OPENCODE_VERSION = "1.1.1"
+$env:OPENCODE_VERSION = "1.2.4"
 bun run build
-Set-Content -NoNewline resources\opencode-cli.version "1.1.1"
 
 # 3. Package
 bun run pack
@@ -147,7 +161,7 @@ The script builds the `ssanteinf` gateway with PyInstaller, the CLI for the host
 xattr -cr "/Applications/SSANTE INF.app"
 ```
 
-For a Developer ID-signed build, set `CSC_LINK` / `CSC_KEY_PASSWORD` and drop `-c.mac.identity=null` from the script. The `Build macOS` GitHub Actions workflow builds both architectures on tags. Tor and the SSANTE INF gateway are bundled; Psiphon remains Windows-only in this build.
+For a Developer ID-signed build, set `CSC_LINK` / `CSC_KEY_PASSWORD` and drop `-c.mac.identity=null` from the script. The `Build macOS` GitHub Actions workflow builds both architectures on tags. Tor and the SSANTE INFINITE gateway are bundled; Psiphon remains Windows-only in this build.
 
 Network binaries (`tor`, `psiphon`, `ssanteinf`) are fetched into `packages/desktop/resources/network/` by:
 
@@ -192,7 +206,7 @@ curl.exe -u "opencode:$($svc.password)" "$($svc.url)/api/experimental/egress"
 
 ## Credits
 
-- **IVY INF gateway, provider integration, limit shield** — III
+- **SSANTE INFINITE gateway, provider integration, limit shield** — SSANTE
 - **Original fork** — [@itsmevoiden](https://github.com/itsmevoiden)
 - **Build and distribution** — [@jenaissant1e](https://github.com/jenaissant1e)
 
