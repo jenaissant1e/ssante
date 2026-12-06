@@ -1,25 +1,8 @@
-<div align="center">
-<img src="ssante-inf/brand/ssanteinf-logo-256.png" width="112" alt="IVY">
 
-<h1>IVY INFINITE</h1>
 
-<p><strong>A privacy-first Windows and macOS coding agent.<br>
-No telemetry. No usage wall. A different exit every request.</strong></p>
+## What this i
 
-<p>
-<img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-FF6A00?style=flat-square&labelColor=111111" alt="Windows and macOS">
-<img src="https://img.shields.io/badge/version-1.1.1-FF6A00?style=flat-square&labelColor=111111" alt="1.1.1">
-<img src="https://img.shields.io/badge/base-OpenCode%202.4.1-FF6A00?style=flat-square&labelColor=111111" alt="OpenCode 2.4.1">
-<img src="https://img.shields.io/badge/telemetry-none-FF6A00?style=flat-square&labelColor=111111" alt="No telemetry">
-<img src="https://img.shields.io/badge/license-MIT-FF6A00?style=flat-square&labelColor=111111" alt="MIT">
-</p>
-
-<img src="ssante-inf/brand/ssanteinf-banner-1280.png" width="100%" alt="IVY INFINITE">
-</div>
-
-## What this is
-
-IVY INFINITE is a fork of [OpenCode](https://github.com/anomalyco/opencode) rebuilt for Windows and macOS with the outbound path under your control. Every provider request can leave through a rotating residential exit, a SOCKS5 tunnel, Tor or Psiphon. The session survives the moment a free-tier provider says no.
+SSANTE INFINITE is a fork of [OpenCode](https://github.com/anomalyco/opencode) rebuilt for Windows and macOS with the outbound path under your control. Every provider request can leave through a rotating residential exit, a SOCKS5 tunnel, Tor or Psiphon. The session survives the moment a free-tier provider says no.
 
 | Layer | What you get |
 |---|---|
