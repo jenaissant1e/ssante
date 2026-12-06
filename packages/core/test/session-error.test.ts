@@ -85,7 +85,7 @@ describe("toSessionError", () => {
     expect(SessionRunnerRetry.isRetryable(free)).toBe(false)
     expect(toSessionError(free)).toEqual({
       type: "provider.free-limit",
-      message: "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
+      message: "Free usage limit reached. IVY INF is rotating the exit and retrying â€” no provider or subscription is needed.",
       status: 429,
       response: { body: JSON.stringify(freeBody) },
       retryAfterMs: 3_600_000,
@@ -188,7 +188,7 @@ describe("toSessionError", () => {
     ])
       expect(toSessionError(llm(reason))).toEqual({
         type: "provider.chatgpt-limit",
-        message: "ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details.",
+        message: "ChatGPT usage limit reached. Check ChatGPT Settings -> Usage for details.",
         response: { body },
       })
   })

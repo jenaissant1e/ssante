@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process"
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { lookup } from "node:dns/promises"
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
@@ -363,6 +363,10 @@ async function startTor(bridges: boolean, country: string | null, signal?: Abort
   throw new Error("Tor did not establish a circuit within 45 seconds.")
 }
 
+// The 1.2.3 package shipped this exact pool: 70 exits, 10 of them with paid credentials.
+// Installs that still carry it are migrated to the bundled public pool on the next start.
+const LEGACY_BUNDLED_POOL_SHA256 = "F797E79B51F5FF019F8BC9854D4585041ACEF67F84299D9788300A5EB9D85AFC"
+
 const DEFAULT_IVYINF_CONFIG = {
   rotation_seconds: 5,
   tunnel_lifetime_seconds: 0,
@@ -467,16 +471,35 @@ async function startIvyInf(signal?: AbortSignal): Promise<ManagedDaemon> {
   const seeded = join(dataDir, ".public-pool-seeded")
   const current = await readFile(proxiesPath, "utf8").catch(() => "")
   const hasExits = current.split(/\r?\n/).some((line) => line.trim() && !line.trim().startsWith("#"))
-  if (!hasExits && !existsSync(seeded)) {
-    const [scraped, geonode] = await Promise.all([
-      proxyscrapeServers(40).catch(() => []),
-      geonodeServers(40).catch(() => []),
-    ])
-    const urls = [...new Set([...scraped, ...geonode].map((item) => item.url))]
-    if (urls.length > 0) {
-      const prefix = current.trim() ? current.replace(/\s*$/, "") + "\n" : ""
-      await writeFile(proxiesPath, `${prefix}# public exits seeded by IVY INF\n${urls.join("\n")}\n`)
+  const publicSeed = current.includes("# public exits seeded by IVY INF")
+  const bundled = resources ? join(resources, "ivyinf", "proxies.txt") : undefined
+  const shipped = bundled && existsSync(bundled) ? await readFile(bundled, "utf8").catch(() => "") : ""
+  const currentHash = createHash("sha256").update(current).digest("hex")
+  const legacyBundle = currentHash === LEGACY_BUNDLED_POOL_SHA256
+  if (legacyBundle && shipped.trim()) {
+    // The old package's pool carried paid credentials and dead exits. Replace that exact file only;
+    // a pool the user edited is left alone.
+    await writeFile(proxiesPath, shipped)
+    await writeFile(seeded, new Date().toISOString())
+  } else if ((!hasExits && !existsSync(seeded)) || publicSeed) {
+    const prefix = publicSeed ? "" : current.trim() ? current.replace(/\s*$/, "") + "\n" : ""
+    const exits = shipped
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith("#") && !line.includes("127.0.0.1"))
+    if (exits.length > 0) {
+      await writeFile(proxiesPath, `${prefix}# exits shipped with IVY INF\n${exits.join("\n")}\n`)
       await writeFile(seeded, new Date().toISOString())
+    } else if (!hasExits) {
+      const [scraped, geonode] = await Promise.all([
+        proxyscrapeServers(40).catch(() => []),
+        geonodeServers(40).catch(() => []),
+      ])
+      const urls = [...new Set([...scraped, ...geonode].map((item) => item.url))]
+      if (urls.length > 0) {
+        await writeFile(proxiesPath, `${prefix}# public exits seeded by IVY INF\n${urls.join("\n")}\n`)
+        await writeFile(seeded, new Date().toISOString())
+      }
     }
   }
   const port = await allocatePort()
@@ -490,13 +513,67 @@ async function startIvyInf(signal?: AbortSignal): Promise<ManagedDaemon> {
     if (signal?.aborted || child.exitCode !== null) break
     if (await probeGatewayStatus(port)) {
       if (signal?.aborted) break
-      return { provider: "ivinf", child, url: `http://127.0.0.1:${port}`, port, dataDir }
+      const daemon: ManagedDaemon = { provider: "ivinf", child, url: `http://127.0.0.1:${port}`, port, dataDir }
+      const timer = setInterval(() => void refreshIvyInfPool(daemon), 15 * 60_000)
+      if (typeof timer.unref === "function") timer.unref()
+      daemon.cleanup = () => clearInterval(timer)
+      return daemon
     }
     await waitDelay(250, signal)
   }
   child.kill()
   if (signal?.aborted) throw new Error("IVY INF connection cancelled.")
   throw new Error("IVY INF gateway did not answer /status within 20 seconds.")
+}
+
+/**
+ * Keep the gateway pool moving without the operator's Python refresher. It only touches pools
+ * IVY INF seeded itself, validates candidates against the Console endpoint, and reloads the
+ * gateway. A user's own pool is never modified.
+ */
+async function refreshIvyInfPool(daemon: ManagedDaemon) {
+  if (!daemonAlive(daemon)) return
+  const proxiesPath = join(daemon.dataDir, "proxies.txt")
+  const current = await readFile(proxiesPath, "utf8").catch(() => "")
+  if (!/# IVY INF|# exits shipped|# public exits|# live exits|# verified/i.test(current)) return
+  const [scraped, geonode] = await Promise.all([
+    proxyscrapeServers(30).catch(() => []),
+    geonodeServers(30).catch(() => []),
+  ])
+  const candidates = [...new Set([...scraped, ...geonode].map((item) => item.url))].slice(0, 60)
+  if (!candidates.length) return
+  const working: string[] = []
+  let cursor = 0
+  const probe = async (url: string) => {
+    try {
+      const response = await fetch("https://opencode.ai/console", {
+        proxy: url,
+        signal: AbortSignal.timeout(6_000),
+        headers: { "user-agent": "Mozilla/5.0" },
+        redirect: "manual",
+      } as unknown as RequestInit)
+      if (response.status > 0 && response.status < 400) working.push(url)
+    } catch {
+      // A failed candidate is not added; the gateway keeps its current pool.
+    }
+  }
+  await Promise.all(
+    Array.from({ length: 12 }, async () => {
+      while (cursor < candidates.length) {
+        const index = cursor++
+        await probe(candidates[index]!)
+      }
+    }),
+  )
+  if (!working.length) return
+  const existing = current
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"))
+  const merged = [...new Set([...existing, ...working])]
+  await writeFile(proxiesPath, `# IVY INF live exits - refreshed ${new Date().toISOString()}\n${merged.join("\n")}\n`)
+  await pokeGateway(daemon.url, "/reload")
+  console.log(`[ivyinf] pool refresh: +${working.length} console-verified, ${merged.length} total`)
 }
 
 // Psiphon's console client needs a bootstrap config. These are the public
@@ -1211,9 +1288,29 @@ export class EgressPool {
 
   async refresh(): Promise<{ state: EgressState; exit: EgressExit; changed: boolean | null }> {
     const before = await this.ip()
-    await this.rotateActive()
-    const after = await this.ip()
-    const changed = before.ip && after.ip ? before.ip !== after.ip : null
+    // A free limit is an address limit. If rotating the current provider leaves the
+    // address unchanged (single exit, shared tunnel, dead pool), step down the ladder
+    // until the probe sees a different address. Providers that cannot rotate are replaced.
+    const ladder: ManagedProvider[] = ["ivinf", "psiphon", "tor"]
+    const current = this.router.snapshot().activeProvider
+    const index = current ? ladder.indexOf(current as ManagedProvider) : -1
+    const order = index >= 0 ? [...ladder.slice(index), ...ladder.slice(0, index)] : ladder
+    let after = before
+    let changed: boolean | null = null
+    for (const provider of order) {
+      if (this.router.snapshot().activeProvider !== provider) {
+        const selected = await this.select(provider).catch(() => undefined)
+        if (!selected) continue
+      } else {
+        await this.rotateActive().catch(() => undefined)
+      }
+      after = await this.ip()
+      changed = before.ip && after.ip ? before.ip !== after.ip : null
+      if (changed) break
+    }
+    console.log(
+      `[egress] refresh ip=${before.ip ?? "?"} -> ${after.ip ?? "?"} provider=${this.router.snapshot().activeProvider ?? "off"} changed=${changed}`,
+    )
     return { state: this.state(), exit: after, changed }
   }
 

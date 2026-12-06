@@ -1,4 +1,4 @@
-# IVY INF — build the Windows x64 desktop installer and copy it to Downloads.
+# IVY INF â€” build the Windows x64 desktop installer and copy it to Downloads.
 #
 #   .\build-desktop.ps1
 #   .\build-desktop.ps1 -Repo "$env:TEMP\iv-repo\IV-main" -SkipInstall
@@ -56,6 +56,9 @@ if (-not (Test-Path $exe)) { Fail "program\dist\ivyinf.exe missing" }
 $dest = Join-Path $Repo "packages\desktop\resources\network\ivyinf"
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 Copy-Item $exe (Join-Path $dest "ivyinf.exe") -Force
+$destAlt = Join-Path $Repo "packages\desktop\resources\network\ssanteinf"
+New-Item -ItemType Directory -Force -Path $destAlt | Out-Null
+Copy-Item $exe (Join-Path $destAlt "ssanteinf.exe") -Force
 Write-Host "bundled $(Get-Item $exe | Select-Object -ExpandProperty Length) bytes"
 
 if (-not $SkipInstall) {
